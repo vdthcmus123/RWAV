@@ -70,7 +70,7 @@ export function SafetyRadar({ series, showValues = false }: { series: RadarSerie
         lineStyle: { color: s.color, width: 2 },
         itemStyle: { color: s.color, borderColor: "#0f1623", borderWidth: 1.5 },
         areaStyle: { color: s.color, opacity: series.length > 1 ? 0.1 : 0.22 },
-        label: showValues ? { show: true, color: INK.primary, fontSize: 11, distance: 6, formatter: (p: { value: unknown }) => fmtNumber(p.value as number, 1) } : undefined,
+        label: showValues ? { show: true, color: INK.primary, fontSize: 10.5, position: "inside", distance: 0, offset: [0, 12], formatter: (p: { value: unknown }) => fmtNumber(p.value as number, 1) } : undefined,
       })),
     }],
   }), [series, showValues]);
