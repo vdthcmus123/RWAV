@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { MiniMap } from "../components/MiniMap";
+import { SafetyRadar, useTempZ } from "../components/SafetyRadar";
 import { SeriesChart, useSeries } from "../components/SeriesChart";
 import { StationPicker } from "../components/StationPicker";
 import { AqiPill, Empty, Panel, Segmented, Skeleton } from "../components/ui";
 import { useNow, useStationIndex, useStations } from "../lib/hooks";
 import { ago, colorFor, fmtNumber, fmtTime, METRICS, type MetricKey } from "../lib/metrics";
 import { REGION_NAME } from "../lib/regions";
+import { FACTORS, safety, safetyLabel } from "../lib/safety";
 import { href, navigate, useRoute } from "../lib/router";
 import type { Station } from "../lib/types";
 import { useStore } from "../store";
@@ -84,6 +86,8 @@ function StationView({ st }: { st: Station }) {
           </div>
         </div>
       </div>
+
+      <SafetyPanel st={st} source={source} />
 
       <div className="flex items-center justify-between">
         <TempHeadline st={st} source={source} hours={hours} />
@@ -171,5 +175,51 @@ function WindNow({ speed, dir }: { speed: number | null | undefined; dir: number
       </p>
       <p className="text-[11px] text-slate-500">{typeof dir === "number" ? `Hướng ${DIRS[Math.round(dir / 45) % 8]}` : "–"}</p>
     </div>
+  );
+}
+
+/** Mức an toàn thời tiết hiện tại: đa giác + bảng điểm từng yếu tố. */
+function SafetyPanel({ st, source }: { st: Station; source: string }) {
+  const item = useStore((s) => s.latest[st.station_id]);
+  const z = useTempZ([st.station_id], source)[st.station_id];
+  const res = useMemo(() => safety(item?.metrics, z), [item, z]);
+  const lab = safetyLabel(res.mean);
+  return (
+    <Panel title="Mức an toàn thời tiết hiện tại" subtitle={`${FACTORS.length} yếu tố, mỗi yếu tố 1–10 điểm (10 = tốt/an toàn) · diện tích đa giác càng lớn càng an toàn · so sánh giữa các điểm ở trang So sánh`}
+      actions={<a href={href(`/compare?ids=${st.station_id}`)} className="rounded-md px-2 py-1 text-[11.5px] text-sky-300 hover:bg-white/[0.06]">So sánh với nơi khác</a>}>
+      <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-[460px_1fr]">
+        <div className="relative h-[340px]">
+          <SafetyRadar series={[{ name: st.name, color: "#38bdf8", result: res }]} />
+        </div>
+        <div>
+          <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <p className="text-3xl font-semibold tabular-nums text-white">{fmtNumber(res.mean, 1)}<span className="text-base font-normal text-slate-400">/10</span></p>
+            <span className="rounded-md px-2 py-0.5 text-sm font-semibold" style={{ background: lab.color + "26", color: lab.color }}>{lab.label}</span>
+            <span className="text-sm text-slate-400">Diện tích {res.area === null ? "–" : `${fmtNumber(res.area * 100, 0)}%`} so với tối đa
+              {res.missing > 0 && <span className="text-slate-500"> · thiếu {res.missing} yếu tố</span>}</span>
+          </div>
+          <ul className="grid grid-cols-1 gap-x-6 gap-y-1.5 xl:grid-cols-2">
+            {res.factors.map((f, i) => {
+              const meta = FACTORS[i];
+              const c = f.score === null ? "#475569" : f.score >= 8 ? "#34d399" : f.score >= 6 ? "#a3e635" : f.score >= 4 ? "#facc15" : "#f87171";
+              return (
+                <li key={f.key} className="text-xs" title={meta.hint}>
+                  <div className="flex items-center gap-2">
+                    <span className="w-24 text-slate-300">{f.label}</span>
+                    <span className="relative h-1.5 flex-1 rounded-full bg-white/[0.06]">
+                      <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${((f.score ?? 0) / 10) * 100}%`, background: c }} />
+                    </span>
+                    <b className="w-8 text-right tabular-nums text-white">{f.score === null ? "–" : fmtNumber(f.score, 1)}</b>
+                  </div>
+                  <p className="pl-[104px] text-[11px] tabular-nums text-slate-500">
+                    {f.value === null ? (f.key === "stab" ? "chưa có khí hậu nền" : "chưa có số liệu") : `${fmtNumber(f.value, meta.decimals)} ${meta.unit}`} · {meta.hint}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+    </Panel>
   );
 }

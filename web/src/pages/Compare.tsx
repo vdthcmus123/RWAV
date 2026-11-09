@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { EChart } from "../components/EChart";
 import { Icon } from "../components/Icons";
 import { MiniMap } from "../components/MiniMap";
+import { SafetyRadar, useTempZ } from "../components/SafetyRadar";
 import { StationPicker } from "../components/StationPicker";
 import { Empty, ErrorBox, Panel, Segmented, Skeleton } from "../components/ui";
 import { api } from "../lib/api";
@@ -11,6 +12,7 @@ import { axisBase, fmtFull, INK, legendBase, num, timeAxisLabel, tipRow, tooltip
 import { useStationIndex } from "../lib/hooks";
 import { fmtNumber } from "../lib/metrics";
 import { CAT_DARK } from "../lib/regions";
+import { FACTORS, safety, safetyLabel } from "../lib/safety";
 import { navigate, useRoute } from "../lib/router";
 import type { SeriesPoint } from "../lib/types";
 import { useStore } from "../store";
@@ -55,6 +57,9 @@ export function Compare() {
       queryFn: () => api.timeseries(s.id, v, source, Number(range), "hour"),
     })),
   });
+  const latest = useStore((s) => s.latest);
+  const zs = useTempZ(active.map((s) => s.id), source);
+  const safe = active.map((s) => ({ ...s, name: idx[s.id].name, result: safety(latest[s.id]?.metrics, zs[s.id] ?? null) }));
   const loading = qs.some((q) => q.isLoading);
   const err = qs.find((q) => q.isError)?.error;
   const key = qs.map((q) => q.dataUpdatedAt).join(",");
@@ -149,6 +154,52 @@ export function Compare() {
                 <MiniMap width={290} highlight={active.map((s) => idx[s.id].province)}
                   points={active.map((s) => ({ lon: idx[s.id].lon, lat: idx[s.id].lat, color: s.color, label: idx[s.id].name }))} />
               </div>
+            </Panel>
+          </div>
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-[480px_1fr]">
+            <Panel className="h-[420px]" title="Mức an toàn thời tiết hiện tại"
+              subtitle={`${FACTORS.length} yếu tố, 1–10 điểm (10 = tốt) · đa giác càng rộng càng an toàn`}>
+              <SafetyRadar series={safe.map((s) => ({ name: s.name, color: s.color, result: s.result }))} />
+            </Panel>
+            <Panel className="h-[420px]" title="Điểm theo yếu tố" subtitle="Số liệu mới nhất · rê chuột lên tên yếu tố để xem cách chấm" bodyClass="overflow-auto">
+              <table className="w-full text-[13px] tabular-nums">
+                <thead className="text-left text-[11px] uppercase tracking-wide text-slate-500">
+                  <tr><th className="py-1.5 font-medium">Yếu tố</th>
+                    {safe.map((s) => <th key={s.id} className="text-right font-medium normal-case tracking-normal">
+                      <span className="inline-flex items-center gap-1.5 text-[12px] text-slate-200"><span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />{s.name}</span></th>)}</tr>
+                </thead>
+                <tbody>
+                  {FACTORS.map((f, i) => {
+                    const scores = safe.map((s) => s.result.factors[i].score);
+                    const best = Math.max(...scores.map((x) => x ?? -1));
+                    return (
+                      <tr key={f.key} className="border-t border-white/[0.06]">
+                        <td className="py-1.5 text-slate-300" title={f.hint}>{f.label}</td>
+                        {safe.map((s, k) => {
+                          const fr = s.result.factors[i];
+                          return (
+                            <td key={s.id} className="text-right">
+                              <b className={scores[k] !== null && scores[k] === best && safe.length > 1 ? "text-emerald-300" : "text-white"}>{fr.score === null ? "–" : fmtNumber(fr.score, 1)}</b>
+                              <span className="ml-1.5 text-[11px] text-slate-500">{fr.value === null ? "" : `${fmtNumber(fr.value, f.decimals)} ${f.unit}`}</span>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                  <tr className="border-t border-white/15">
+                    <td className="py-2 font-medium text-slate-100">Điểm trung bình</td>
+                    {safe.map((s) => { const l = safetyLabel(s.result.mean); return (
+                      <td key={s.id} className="text-right"><b className="text-white">{fmtNumber(s.result.mean, 1)}</b>
+                        <span className="ml-1.5 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{ background: l.color + "26", color: l.color }}>{l.label}</span></td>); })}
+                  </tr>
+                  <tr className="border-t border-white/[0.06]">
+                    <td className="py-2 text-slate-300">Diện tích đa giác</td>
+                    {safe.map((s) => <td key={s.id} className="text-right text-white">{s.result.area === null ? "–" : `${fmtNumber(s.result.area * 100, 0)}%`}</td>)}
+                  </tr>
+                </tbody>
+              </table>
+              <p className="mt-3 text-[11px] text-slate-500">Diện tích tính so với đa giác tối đa (mọi yếu tố 10 điểm); chỉ tính khi đủ {FACTORS.length} yếu tố.</p>
             </Panel>
           </div>
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">

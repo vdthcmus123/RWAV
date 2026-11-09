@@ -65,3 +65,31 @@ describe("thời tiết", () => {
     expect(hourVN(new Date("2026-11-09T18:30:00Z"))).toBe("2026-11-10T01:00");
   });
 });
+
+describe("mức an toàn thời tiết", () => {
+  it("chấm điểm theo mốc, chặn 1–10", async () => {
+    const { scoreOf, FACTORS } = await import("./safety");
+    const temp = FACTORS.find((f) => f.key === "temp")!.points;
+    expect(scoreOf(temp, 25)).toBe(10);
+    expect(scoreOf(temp, 35)).toBe(5);
+    expect(scoreOf(temp, 36)).toBe(4);
+    expect(scoreOf(temp, 50)).toBe(1);
+    expect(scoreOf(temp, -10)).toBe(1);
+  });
+  it("chỉ số nóng gần bảng NOAA (30 °C, 70% ≈ 35 °C)", async () => {
+    const { heatIndex } = await import("./safety");
+    expect(heatIndex(30, 70)).toBeCloseTo(35.0, 0);
+    expect(heatIndex(20, 50)).toBeLessThan(21);
+  });
+  it("tổng hợp: điểm TB, diện tích, thiếu yếu tố", async () => {
+    const { safety, FACTORS } = await import("./safety");
+    const perfect = safety({ temperature_2m: 24, relative_humidity_2m: 55, precip_1h: 0, wind_gusts_10m: 10, aqi: 20, pm2_5: 5 }, 0);
+    expect(perfect.missing).toBe(0);
+    expect(perfect.mean).toBe(10);
+    expect(perfect.area).toBe(1);
+    expect(perfect.factors).toHaveLength(FACTORS.length);
+    const noClim = safety({ temperature_2m: 24 }, null);
+    expect(noClim.area).toBe(null);
+    expect(noClim.missing).toBe(FACTORS.length - 1); // chỉ có nhiệt độ (cảm giác nóng cần thêm độ ẩm)
+  });
+});
