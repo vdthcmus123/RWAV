@@ -10,7 +10,8 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 | **Tuần 2:** backfill ERA5 1995–2024 + CAMS, tính climatology | 🔄 code xong, đang tải dữ liệu (~4 ngày) |
 | **Tuần 3:** EDA (4 notebook, ~45 biểu đồ) + `insight_facts` | ✅ code xong, chạy lại khi dữ liệu đủ |
 | **Tuần 4:** `ingestor` realtime, `db-sink`, `simulator` | ✅ code xong |
-| Tuần 5: `qc-processor` (6 kiểm tra), DLQ, VN_AQI NowCast, AQICN/OpenAQ | ⏭ tiếp theo |
+| **Tuần 5:** `qc-processor` (6 kiểm tra), DLQ, VN_AQI giờ (NowCast) | ✅ code xong |
+| Tuần 6: FastAPI (stations, latest, timeseries, WebSocket) + khung React + bản đồ live | ⏭ tiếp theo |
 
 ## Yêu cầu
 
@@ -164,6 +165,43 @@ Chạy thử ingestor ngoài Docker, không cần Kafka: `python -m services.ing
   ```
 - **Hai luồng dữ liệu tách biệt:** `open_meteo` là dữ liệu mô hình dự báo, khác ERA5 dùng làm climatology. `simulator` tạo luồng tần suất cao để đo độ trễ end-to-end; db-sink log p50/p95 mỗi 60 giây.
 
+## Tuần 5: kiểm soát chất lượng (QC) và VN_AQI
+
+```
+raw.weather ─┐                       ┌─► clean.observations (ok / suspect + lý do) ──► db-sink ──► observations
+raw.aqi ─────┴──► qc-processor ──────┤
+                                     └─► dlq (sai schema, thời điểm ở tương lai, không còn biến hợp lệ)
+```
+
+```powershell
+docker compose up -d --build            # build lại image; khởi động qc-processor; db-sink chuyển sang clean.observations
+docker compose logs -f qc-processor     # mỗi 60 s: số bản ghi ok / suspect / bad / trùng + lý do
+python scripts/inject_faults.py         # bơm 5 bản ghi lỗi có chủ đích
+python scripts/check_pipeline.py --hours 1
+```
+
+| Kiểm tra | Quy tắc | Kết quả |
+|---|---|---|
+| schema | Pydantic validate | → `dlq` |
+| thời điểm | `event_time` ở tương lai hơn 10 phút | → `dlq` |
+| range | ngoài miền vật lý, ví dụ nhiệt độ ngoài [-10, 50]°C, áp suất ngoài [700, 1080] hPa | xoá giá trị đó, gắn `suspect` |
+| spike | thay đổi so với bản ghi trước vượt `min(trần, nền + tốc độ·Δt)`, ví dụ nhiệt độ 3 + 4°C/giờ, trần 12°C | `suspect` |
+| stuck | cùng một giá trị kéo dài ≥ 6 giờ (≥ 4 bản ghi) | `suspect` |
+| spatial | so với trung vị của ≥ 3 trạm trong bán kính 150 km. Nhiệt độ: hiệu chỉnh độ cao 6,5°C/km, lệch quá max(6°C, 4·MAD). PM2.5: chỉ xét phía **cao**, gấp > 4 lần và chênh > 50 µg/m³ | `suspect` |
+| duplicate | trùng (trạm, nguồn, thời điểm, loại bản ghi) | bỏ qua |
+
+- **QC không sửa số liệu.** Ngoại lệ duy nhất là xoá giá trị phi vật lý. Bất thường thật như bão hay nắng nóng chỉ bị gắn cờ, rồi được giữ nguyên cho anomaly-processor ở Tuần 7.
+- **Tỉ lệ báo nhầm** trên dữ liệu simulator sạch là **0,025%**, đo trên 142.560 bản ghi, mô phỏng 3 × 6 giờ mùa đông.
+- **VN_AQI giờ** (QĐ 1459/QĐ-TCMT) tính trong qc-processor bằng NowCast trên 12 giá trị trung bình giờ, rồi ghi vào cột `aqi`.
+  - Cần ít nhất 2 trong 3 giờ gần nhất có dữ liệu.
+  - Khi khởi động, qc-processor nạp 12 giờ PM gần nhất từ DB để có AQI ngay.
+  - Với w* ≤ 0,5, mã dùng w = 0,5. Cần đối chiếu với văn bản gốc khi viết báo cáo.
+- **Chạy và khởi động:** qc-processor chạy **một instance**, vì kiểm tra không gian cần thấy mọi trạm. Lần đầu nó đọc từ offset mới nhất (`QC_OFFSET_RESET=latest`) để không xử lý lại dữ liệu cũ.
+- **Nguồn trạm đo (AQICN/OpenAQ) để sau.**
+  - AQICN trả **chỉ số AQI chuẩn Mỹ** chứ không phải nồng độ, nên cần quy đổi ngược trước khi ghi vào `pm2_5`.
+  - OpenAQ trả nồng độ trực tiếp nhưng cần API key.
+  - Khi có token hoặc key, thêm các trạm này vào `stations.csv` với `kind = aqi_station`.
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |
@@ -190,6 +228,7 @@ RWAV/
 │   └── 030_aggregates.sql       # obs_hourly, obs_daily (continuous aggregate, real-time)
 ├── libs/common/rwav_common/
 │   ├── schemas.py               # Observation, AnomalyEvent, Alert, DeadLetter
+│   ├── vn_aqi.py                # VN_AQI (QĐ 1459): sub-index, NowCast, mức & màu
 │   ├── kafka.py                 # producer/consumer, send_model, send_to_dlq, trace_id
 │   ├── openmeteo.py             # tham số API, tính trọng số, parse response
 │   ├── ratelimit.py             # giới hạn tốc độ theo trọng số, có sổ ghi
@@ -197,7 +236,8 @@ RWAV/
 │   ├── settings.py · logging.py · stations.py · topics.py
 ├── services/
 │   ├── ingestor/                # Open-Meteo realtime -> raw.weather, raw.aqi
-│   ├── db_sink/                 # Kafka -> observations (COPY + upsert)
+│   ├── qc_processor/            # 6 kiểm tra QC + VN_AQI NowCast -> clean.observations | dlq
+│   ├── db_sink/                 # clean.observations -> observations (COPY + upsert)
 │   └── simulator/               # dữ liệu giả lập theo climatology
 ├── docker/python-service.Dockerfile
 ├── scripts/
@@ -206,7 +246,8 @@ RWAV/
 │   ├── backfill_history.py      # tải ERA5 + CAMS, resume được
 │   ├── build_climatology.py
 │   ├── load_insight_facts.py
-│   └── check_pipeline.py
+│   ├── check_pipeline.py
+│   └── inject_faults.py         # bơm bản ghi lỗi để kiểm chứng QC
 └── tests/unit/
 ```
 

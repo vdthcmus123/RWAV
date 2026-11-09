@@ -116,10 +116,14 @@ class Simulator:
             vals = {k: (v if k == "precipitation" else round(v, 2)) for k, v in vals.items()}
             weather.append(Observation(station_id=st.station_id, source="simulator", event_time=now, lat=st.lat,
                                        lon=st.lon, metrics=vals))
+            # Bụi phân phối log-chuẩn (lệch phải, luôn dương) với cùng trung bình và độ lệch chuẩn
             pm = {}
             for m in AQ:
                 mean, std = self._base(st, m, month, hour)
-                pm[m] = round(max(1.0, mean + self._next_z((st.station_id, m)) * std), 1)
+                mean = max(mean, 1.0)
+                sigma = math.sqrt(math.log(1 + (std / mean) ** 2))
+                mu = math.log(mean) - sigma**2 / 2
+                pm[m] = round(max(1.0, math.exp(mu + sigma * self._next_z((st.station_id, m)))), 1)
             pm["pm10"] = max(pm["pm10"], pm["pm2_5"])
             aq.append(Observation(station_id=st.station_id, source="simulator", event_time=now, lat=st.lat,
                                   lon=st.lon, metrics=pm))

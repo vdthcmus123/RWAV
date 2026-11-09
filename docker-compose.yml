@@ -1,6 +1,6 @@
 # RWAV — hạ tầng phát triển (Giai đoạn 1)
 # Chạy:  docker compose up -d
-# Tuần 4: ingestor, db-sink (tự chạy) và simulator (profile "sim").
+# Tuần 4–5: ingestor, qc-processor, db-sink (tự chạy) và simulator (profile "sim").
 
 name: rwav
 
@@ -158,7 +158,16 @@ services:
     environment:
       <<: *app-env
       SERVICE_NAME: db-sink
-      SINK_TOPICS: ${SINK_TOPICS:-raw.weather,raw.aqi}
+      SINK_TOPICS: ${SINK_TOPICS:-clean.observations}
+
+  qc-processor:
+    <<: [*restart, *app]
+    container_name: rwav-qc-processor
+    command: ["python", "-m", "services.qc_processor"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: qc-processor
+      QC_OFFSET_RESET: ${QC_OFFSET_RESET:-latest}
 
   simulator:
     <<: [*restart, *app]

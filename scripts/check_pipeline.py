@@ -3,7 +3,7 @@
 In ra theo từng nguồn (open_meteo, simulator, ...):
   - số dòng và số trạm có dữ liệu trong N giờ gần nhất
   - mốc event_time mới nhất, độ trễ ingest trung bình (ingest_time − event_time)
-  - mức đầy đủ của từng biến (tỉ lệ không NULL)
+  - mức đầy đủ của từng biến (tỉ lệ không NULL), phân bố cờ QC và lý do suspect phổ biến
 và vài dòng từ continuous aggregate obs_hourly để chắc tổng hợp theo giờ hoạt động.
 
   python scripts/check_pipeline.py            # 3 giờ gần nhất
@@ -60,6 +60,17 @@ async def main(hours: int) -> int:
                   f"mốc số liệu → vào DB TB {r['lag_s']:.0f}s")
             filled = [f"{c} {r[c]:.0%}" for c in COLS if r[c] and r[c] > 0]
             print("   đủ dữ liệu: " + ", ".join(filled))
+            qc = await conn.fetch(
+                """SELECT coalesce(qc_flag, 'chưa QC') AS flag, count(*) AS n FROM observations
+                   WHERE source = $1 AND event_time > now() - make_interval(hours => $2)
+                   GROUP BY 1 ORDER BY 2 DESC""", r["source"], hours)
+            print("   cờ QC: " + ", ".join(f"{q['flag']} {q['n']:,}" for q in qc))
+            why = await conn.fetch(
+                """SELECT reason, count(*) AS n FROM observations, unnest(qc_reasons) AS reason
+                   WHERE source = $1 AND event_time > now() - make_interval(hours => $2)
+                   GROUP BY 1 ORDER BY 2 DESC LIMIT 5""", r["source"], hours)
+            if why:
+                print("   lý do suspect: " + ", ".join(f"{w['reason']} {w['n']}" for w in why))
         for r in rows:
             hourly = await conn.fetch(
                 """SELECT bucket, round(temp_avg::numeric, 1) AS t, round(precip_sum::numeric, 2) AS mua,

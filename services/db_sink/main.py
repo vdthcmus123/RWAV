@@ -1,6 +1,6 @@
 """db-sink: Kafka -> TimescaleDB.
 
-- Đọc SINK_TOPICS (mặc định raw.weather, raw.aqi; từ tuần 5 chuyển sang clean.observations).
+- Đọc SINK_TOPICS (mặc định clean.observations — dữ liệu đã qua qc-processor).
 - Gom lô tối đa SINK_BATCH_MAX bản ghi hoặc SINK_BATCH_MS mili-giây.
 - Bản ghi không parse được / trạm lạ -> topic dlq kèm lý do.
 - Commit offset CHỈ SAU KHI ghi DB thành công (at-least-once). Ghi lặp không sinh trùng nhờ upsert
@@ -28,7 +28,7 @@ from services.db_sink.writer import ObservationWriter, merge_batch
 
 log = logging.getLogger("db-sink")
 
-TOPICS = [t.strip() for t in os.environ.get("SINK_TOPICS", "raw.weather,raw.aqi").split(",") if t.strip()]
+TOPICS = [t.strip() for t in os.environ.get("SINK_TOPICS", "clean.observations").split(",") if t.strip()]
 GROUP = os.environ.get("SINK_GROUP", "db-sink")
 BATCH_MAX = int(os.environ.get("SINK_BATCH_MAX") or 500)
 BATCH_MS = int(os.environ.get("SINK_BATCH_MS") or 1000)
