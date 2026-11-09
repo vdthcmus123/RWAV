@@ -1,20 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
-import type { EChartsOption } from "echarts";
-import { useMemo } from "react";
-import { EChart } from "../components/EChart";
-import { AqiPill, Empty, ErrorBox, Kpi, Panel, Skeleton } from "../components/ui";
+// Tổng quan: bản đồ 34 tỉnh + những gì cần nhìn ngay (KPI, diễn biến 48 giờ, không khí, xếp hạng tỉnh).
+// Các biểu đồ phân tích chi tiết nằm ở trang Phân tích (#/analysis).
+import { Icon } from "../components/Icons";
+import { AqiPanel, KpiRow, NationalTrendPanel, ProvinceRanking } from "../components/panels";
+import { ErrorBox, Panel, Skeleton } from "../components/ui";
 import { VietnamMap } from "../components/VietnamMap";
-import {
-  aqiDistribution, COMPASS_8, dominantDirection, groupBy, regionStats, topN, val, windRose, WIND_CLASSES,
-} from "../lib/aggregate";
-import { api } from "../lib/api";
-import { axisBase, fmtFull, INK, legendBase, num, timeAxisLabel, tipRow, tooltipBase } from "../lib/chart";
-import { useNow, useStations } from "../lib/hooks";
-import { ago, colorFor, fmtNumber, fmtValue, METRICS, type MetricKey } from "../lib/metrics";
-import { MACRO_COLOR, MACRO_ORDER, REGION_NAME, REGION_TO_MACRO } from "../lib/regions";
-import { navigate } from "../lib/router";
-import type { LatestMap } from "../lib/state";
-import type { NationalPoint, Station } from "../lib/types";
+import { useStations } from "../lib/hooks";
+import { METRICS } from "../lib/metrics";
+import { href } from "../lib/router";
 import { useStore } from "../store";
 
 export function Dashboard() {
@@ -22,373 +14,33 @@ export function Dashboard() {
   const latest = useStore((s) => s.latest);
   const metric = useStore((s) => s.metric);
   const source = useStore((s) => s.source);
-
   if (stations.isError) return <div className="p-6"><ErrorBox error={stations.error} /></div>;
   const st = stations.data ?? [];
 
   return (
-    <div className="grid grid-cols-1 gap-3 p-3 xl:grid-cols-[minmax(520px,43%)_minmax(0,1fr)]">
-      <div className="h-[78vh] min-h-[560px] xl:sticky xl:top-3 xl:h-[calc(100dvh-56px-24px)] xl:self-start">
+    <div className="grid grid-cols-1 gap-3 p-3 xl:h-full xl:grid-cols-[minmax(520px,44%)_minmax(0,1fr)]">
+      <div className="h-[78vh] min-h-[560px] xl:h-full xl:min-h-0">
         {stations.data ? <VietnamMap stations={st} /> : <Skeleton className="h-full" />}
       </div>
 
-      <div className="min-w-0 space-y-3">
+      <div className="flex min-h-0 min-w-0 flex-col gap-3">
         <KpiRow stations={st} latest={latest} />
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-          <Panel className="h-[300px] lg:col-span-2" title={<TrendTitle metric={metric} />}
-            subtitle={`${METRICS[natMetric(metric)].unit || "Chỉ số"} · đường: trung bình các điểm · dải/đường mờ: thấp nhất – cao nhất mỗi giờ`}>
-            <NationalTrend source={source} metric={metric} />
-          </Panel>
-          <Panel className="h-[300px]" title="Chất lượng không khí (VN_AQI)" subtitle="Số điểm theo mức · nơi có AQI cao nhất">
+        <NationalTrendPanel className="min-h-[250px] flex-1" source={source} metric={metric} />
+        <div className="grid min-h-[300px] flex-1 grid-cols-1 gap-3 lg:grid-cols-2">
+          <Panel title="Chất lượng không khí (VN_AQI)" subtitle="Số điểm theo mức · nơi có AQI cao nhất">
             <AqiPanel stations={st} latest={latest} />
           </Panel>
-        </div>
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-          <Panel className="h-[320px]" title={`${METRICS[metric].label} theo vùng`} subtitle={`${METRICS[metric].unit || "Chỉ số"} · mỗi chấm là một điểm đo · vạch trắng: trung bình vùng`}>
-            <RegionStrip stations={st} latest={latest} metric={metric} />
-          </Panel>
-          <WindPanel latest={latest} />
-          <Panel className="h-[320px]" title="Nhiệt độ – độ ẩm" subtitle="Trục ngang °C, trục dọc % · mỗi chấm là một điểm đo, màu theo miền">
-            <TempHumidity stations={st} latest={latest} />
-          </Panel>
-        </div>
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-          <RainPanel stations={st} latest={latest} />
-          <Panel className="h-[340px]" title={`Xếp hạng tỉnh · ${METRICS[metric].short}`}
+          <Panel title={`Xếp hạng tỉnh · ${METRICS[metric].short}`} bodyClass="overflow-auto"
             subtitle={metric === "aqi" ? "AQI cao nhất trong tỉnh · bấm để chọn trên bản đồ" : "Trung bình các điểm trong tỉnh · bấm để chọn trên bản đồ"}
-            bodyClass="overflow-auto">
+            actions={
+              <a href={href("/analysis")} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] text-sky-300 hover:bg-white/[0.06]">
+                Phân tích chi tiết <Icon name="chevron" size={13} className="rotate-180" />
+              </a>
+            }>
             <ProvinceRanking stations={st} latest={latest} metric={metric} />
           </Panel>
-          <Panel className="h-[340px]" title="Luồng cập nhật realtime" subtitle="Bản tin mới nhất qua WebSocket" bodyClass="overflow-auto">
-            <LiveFeed stations={st} />
-          </Panel>
         </div>
       </div>
     </div>
-  );
-}
-
-// ------------------------------------------------------------------ KPI
-function KpiRow({ stations, latest }: { stations: Station[]; latest: LatestMap }) {
-  const k = useMemo(() => {
-    const ids = stations.map((s) => s.station_id);
-    const reporting = ids.filter((id) => latest[id]).length;
-    const suspect = ids.filter((id) => latest[id]?.qc_flag === "suspect").length;
-    const temps = ids.map((id) => val(latest, id, "temperature_2m")).filter((v): v is number => v !== null);
-    const [hot] = topN(stations, latest, "temperature_2m", 1);
-    const [cold] = topN(stations, latest, "temperature_2m", 1, "asc");
-    const [aqi] = topN(stations, latest, "aqi", 1);
-    const [rain] = topN(stations, latest, "precip_1h", 1);
-    const [gust] = topN(stations, latest, "wind_gusts_10m", 1);
-    const raining = ids.filter((id) => (val(latest, id, "precip_1h") ?? 0) >= 0.1).length;
-    const poorAir = ids.filter((id) => (val(latest, id, "aqi") ?? 0) > 100).length;
-    return { reporting, suspect, mean: temps.length ? temps.reduce((a, b) => a + b, 0) / temps.length : null, hot, cold, aqi, rain, gust, raining, poorAir };
-  }, [stations, latest]);
-  const total = stations.length;
-  return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-5">
-      <Kpi label="Điểm có số liệu" value={`${k.reporting}`} unit={`/ ${total}`}
-        sub={k.suspect ? <span className="text-amber-300">QC: {k.suspect} điểm nghi vấn</span> : "QC: không có nghi vấn"} />
-      <Kpi label="Nhiệt độ" value={fmtNumber(k.hot?.v, 1)} unit="°C" accent={colorFor("temperature_2m", k.hot?.v)}
-        sub={k.hot ? <>Nóng nhất {k.hot.station.name} · TB {fmtNumber(k.mean, 1)}° · thấp nhất {fmtNumber(k.cold?.v, 1)}°</> : "–"} />
-      <Kpi label="AQI cao nhất" value={fmtNumber(k.aqi?.v, 0)} accent={colorFor("aqi", k.aqi?.v)}
-        sub={k.aqi ? <>{k.aqi.station.name} · {k.poorAir} điểm từ mức Kém</> : "–"} />
-      <Kpi label="Mưa 1 giờ qua" value={fmtNumber(k.rain?.v ?? 0, 1)} unit="mm" accent={k.rain && k.rain.v > 0 ? colorFor("precip_1h", Math.max(2, k.rain.v)) : undefined}
-        sub={k.raining ? <>{k.raining} điểm có mưa · lớn nhất {k.rain?.station.name}</> : "Không nơi nào có mưa"} />
-      <Kpi label="Gió giật mạnh nhất" value={fmtNumber(k.gust?.v, 0)} unit="km/h" accent={colorFor("wind_gusts_10m", k.gust?.v)}
-        sub={k.gust ? <>{k.gust.station.name}{k.gust.v >= 62 ? " · ≥ cấp 8" : ""}</> : "–"} />
-    </div>
-  );
-}
-
-// ------------------------------------------------------------------ Diễn biến 48 giờ toàn quốc
-const NAT: Partial<Record<MetricKey, { mean: string; min?: string; max: string; d: number }>> = {
-  temperature_2m: { mean: "temp_mean", min: "temp_min", max: "temp_max", d: 1 },
-  relative_humidity_2m: { mean: "rh_mean", min: "rh_min", max: "rh_max", d: 0 },
-  precip_1h: { mean: "precip_mean", max: "precip_max", d: 1 },
-  wind_gusts_10m: { mean: "gust_mean", max: "gust_max", d: 0 },
-  wind_speed_10m: { mean: "gust_mean", max: "gust_max", d: 0 },
-  pm2_5: { mean: "pm25_mean", max: "pm25_max", d: 0 },
-  aqi: { mean: "aqi_mean", max: "aqi_max", d: 0 },
-};
-const natMetric = (m: MetricKey): MetricKey => (m === "surface_pressure" ? "temperature_2m" : m === "wind_speed_10m" ? "wind_gusts_10m" : m);
-
-function TrendTitle({ metric }: { metric: MetricKey }) {
-  return <>{METRICS[natMetric(metric)].label} toàn quốc · 48 giờ qua</>;
-}
-
-function NationalTrend({ source, metric }: { source: string; metric: MetricKey }) {
-  const q = useQuery({ queryKey: ["national", source], queryFn: () => api.national(source, 48), refetchInterval: 120_000 });
-  const m = natMetric(metric);
-  const spec = NAT[m]!;
-  const meta = METRICS[m];
-  const option = useMemo<EChartsOption | null>(() => {
-    const pts = q.data?.points ?? [];
-    if (!pts.length) return null;
-    const get = (p: NationalPoint, k?: string) => (k && typeof p[k] === "number" ? (p[k] as number) : null);
-    const t = (p: NationalPoint) => new Date(p.t).getTime();
-    const color = m === "aqi" ? "#c98500" : m === "pm2_5" ? "#d95926" : m === "precip_1h" ? "#3987e5" : m === "relative_humidity_2m" ? "#199e70" : m === "wind_gusts_10m" ? "#9085e9" : "#eb6834";
-    const series: EChartsOption["series"] = [];
-    if (spec.min) {
-      series.push(
-        { name: "lo", type: "line", stack: "band", data: pts.map((p) => [t(p), get(p, spec.min)]), lineStyle: { opacity: 0 }, symbol: "none", silent: true },
-        { name: "Dải thấp nhất – cao nhất", type: "line", stack: "band", symbol: "none", silent: true, lineStyle: { opacity: 0 },
-          areaStyle: { color, opacity: 0.18 },
-          data: pts.map((p) => { const lo = get(p, spec.min); const hi = get(p, spec.max); return [t(p), lo !== null && hi !== null ? hi - lo : null]; }) },
-      );
-    } else {
-      series.push({ name: "Cao nhất", type: "line", symbol: "none", data: pts.map((p) => [t(p), get(p, spec.max)]),
-        lineStyle: { width: 1.5, type: "dashed", color, opacity: 0.6 }, itemStyle: { color } });
-    }
-    series.push({ name: "Trung bình", type: "line", symbol: "none", smooth: 0.2, data: pts.map((p) => [t(p), get(p, spec.mean)]),
-      lineStyle: { width: 2, color }, itemStyle: { color } });
-    return {
-      grid: { left: 44, right: 14, top: 14, bottom: 26 },
-      tooltip: {
-        ...tooltipBase, trigger: "axis",
-        formatter: (ps: unknown) => {
-          const arr = ps as { dataIndex: number }[];
-          const p = pts[arr[0]?.dataIndex ?? 0];
-          const rows = [tipRow(color, "Trung bình", `${num(get(p, spec.mean), spec.d)} ${meta.unit}`)];
-          if (spec.min) rows.push(tipRow("transparent", "Thấp nhất", `${num(get(p, spec.min), spec.d)} ${meta.unit}`));
-          rows.push(tipRow("transparent", "Cao nhất", `${num(get(p, spec.max), spec.d)} ${meta.unit}`));
-          rows.push(`<div style="color:${INK.muted};margin-top:4px">${p.stations} điểm${m === "precip_1h" ? ` · ${p.precip_stations} điểm có mưa` : ""}</div>`);
-          return `<div style="margin-bottom:4px;color:${INK.secondary}">${fmtFull(p.t)}</div>${rows.join("")}`;
-        },
-      },
-      xAxis: { type: "time", ...axisBase, splitLine: { show: false }, axisLabel: { ...axisBase.axisLabel, formatter: timeAxisLabel, hideOverlap: true } },
-      yAxis: { type: "value", ...axisBase, scale: m !== "precip_1h",
-        axisLabel: { ...axisBase.axisLabel, formatter: (v: number) => fmtNumber(v, 0) } },
-      series,
-    };
-  }, [q.data, m, spec, meta]);
-  if (q.isError) return <ErrorBox error={q.error} />;
-  if (q.isLoading) return <Skeleton className="h-full" />;
-  if (!option) return <Empty title="Chưa có dữ liệu theo giờ cho nguồn này" hint="obs_hourly cập nhật mỗi 5 phút" />;
-  return <EChart option={option} ariaLabel={`Diễn biến ${meta.label} toàn quốc 48 giờ`} />;
-}
-
-// ------------------------------------------------------------------ AQI
-function AqiPanel({ stations, latest }: { stations: Station[]; latest: LatestMap }) {
-  const dist = useMemo(() => aqiDistribution(latest), [latest]);
-  const worst = useMemo(() => topN(stations, latest, "aqi", 5), [stations, latest]);
-  if (!dist.total) return <Empty title="Chưa có số liệu AQI" hint="AQI giờ cần ≥ 2 trong 3 giờ PM gần nhất (NowCast)" />;
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-7 w-full gap-[2px] overflow-hidden rounded-md" role="img"
-        aria-label={dist.counts.filter((c) => c.n).map((c) => `${c.label}: ${c.n}`).join(", ")}>
-        {dist.counts.filter((c) => c.n > 0).map((c) => (
-          <div key={c.label} className="grid place-items-center text-[11px] font-semibold" title={`${c.label}: ${c.n} điểm`}
-            style={{ width: `${(c.n / dist.total) * 100}%`, background: c.color, color: c.text, minWidth: 18 }}>
-            {c.n}
-          </div>
-        ))}
-      </div>
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
-        {dist.counts.map((c) => (
-          <span key={c.label} className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-sm" style={{ background: c.color }} />
-            {c.label} <b className="tabular-nums text-slate-200">{c.n}</b>
-          </span>
-        ))}
-      </div>
-      <ul className="mt-3 flex-1 space-y-1 overflow-auto">
-        {worst.map(({ station, v }) => (
-          <li key={station.station_id}>
-            <a href={`#/station/${station.station_id}`} className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-white/[0.05]">
-              <span className="flex-1 truncate text-slate-200">{station.name}<span className="text-slate-500"> · {station.province}</span></span>
-              <span className="tabular-nums text-slate-400">PM2.5 {fmtNumber(val(latest, station.station_id, "pm2_5"), 0)}</span>
-              <AqiPill v={v} size="sm" />
-            </a>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-// ------------------------------------------------------------------ theo vùng (strip plot)
-function RegionStrip({ stations, latest, metric }: { stations: Station[]; latest: LatestMap; metric: MetricKey }) {
-  const regs = useMemo(() => regionStats(stations, latest, metric), [stations, latest, metric]);
-  const meta = METRICS[metric];
-  const option = useMemo<EChartsOption>(() => {
-    const pts: { value: [number, number]; name: string; id: string; itemStyle: { color: string } }[] = [];
-    regs.forEach((r, i) => r.items.forEach((it, j) => {
-      const jitter = ((j * 37) % 11) / 11 - 0.5; // lệch dọc cố định, tránh chồng điểm
-      pts.push({ value: [it.v, i + jitter * 0.5], name: it.station.name, id: it.station.station_id, itemStyle: { color: colorFor(metric, it.v) } });
-    }));
-    return {
-      grid: { left: 118, right: 16, top: 6, bottom: 26 },
-      tooltip: {
-        ...tooltipBase, trigger: "item",
-        formatter: (p: unknown) => {
-          const d = (p as { data: { name: string; value: [number, number] }; seriesName: string });
-          if (d.seriesName === "mean") return `${REGION_NAME[regs[Math.round(d.data.value[1])].key]}<br/>Trung bình <b>${fmtValue(metric, d.data.value[0])}</b>`;
-          return `${d.data.name}<br/><b>${fmtValue(metric, d.data.value[0])}</b>`;
-        },
-      },
-      xAxis: { type: "value", ...axisBase, scale: true,
-        axisLabel: { ...axisBase.axisLabel, formatter: (v: number) => fmtNumber(v, 0) } },
-      yAxis: { type: "value", min: -0.5, max: regs.length - 0.5, inverse: true, interval: 0.5, ...axisBase, splitLine: { show: false },
-        axisLabel: { ...axisBase.axisLabel, showMinLabel: true, showMaxLabel: true,
-          formatter: (v: number) => (Math.abs(v - Math.round(v)) < 0.01 && regs[Math.round(v)] ? `${REGION_NAME[regs[Math.round(v)].key]} (${regs[Math.round(v)].n})` : "") } },
-      series: [
-        { name: "pts", type: "scatter", data: pts, symbolSize: 9, itemStyle: { borderColor: "#0f1623", borderWidth: 1.5, opacity: 0.95 } },
-        { name: "mean", type: "scatter", symbol: "rect", symbolSize: [3, 20], itemStyle: { color: "#f8fafc" }, z: 3,
-          data: regs.map((r, i) => (r.mean === null ? null : { value: [r.mean, i] })).filter(Boolean) as { value: [number, number] }[] },
-      ],
-    };
-  }, [regs, metric, meta]);
-  if (!regs.some((r) => r.n)) return <Empty title={`Chưa có số liệu ${meta.label.toLowerCase()}`} />;
-  return <EChart option={option} onClick={(p) => { const id = (p.data as { id?: string })?.id; if (id) navigate(`/station/${id}`); }}
-    ariaLabel={`${meta.label} theo vùng`} />;
-}
-
-// ------------------------------------------------------------------ hoa gió
-const WIND_COLORS = ["#d4cff6", "#b0a7ef", "#9085e9", "#6c5ed9", "#4636b3"];
-function WindPanel({ latest }: { latest: LatestMap }) {
-  const rose = useMemo(() => windRose(latest), [latest]);
-  const dom = dominantDirection(rose.grid);
-  const title = dom ? `Gió hướng ${DIR_NAME[dom.dir]} chiếm ${fmtNumber(dom.share * 100, 0)}% số điểm` : "Hoa gió hiện tại";
-  const option = useMemo<EChartsOption>(() => ({
-    polar: { radius: ["8%", "72%"], center: ["50%", "50%"] },
-    angleAxis: { type: "category", data: COMPASS_8, startAngle: 90 + 22.5, clockwise: true, boundaryGap: true,
-      axisLine: { lineStyle: { color: INK.axis } }, axisTick: { show: false }, axisLabel: { color: INK.secondary, fontSize: 11 },
-      splitLine: { show: true, lineStyle: { color: INK.grid } } },
-    radiusAxis: { type: "value", axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: INK.grid } } },
-    tooltip: { ...tooltipBase, trigger: "item",
-      formatter: (p: unknown) => { const d = p as { seriesName: string; name: string; value: number }; return `Gió ${DIR_NAME[d.name]} · ${d.seriesName} km/h<br/><b>${d.value}</b> điểm`; } },
-    legend: { ...legendBase, bottom: 0, data: WIND_CLASSES.map((c) => c.label) },
-    series: WIND_CLASSES.map((c, i) => ({
-      type: "bar", coordinateSystem: "polar", stack: "w", name: c.label, data: rose.grid[i],
-      itemStyle: { color: WIND_COLORS[i], borderColor: "#0f1623", borderWidth: 1 },
-    })),
-  }), [rose]);
-  return (
-    <Panel className="h-[320px]" title={title} subtitle={`Hướng gió thổi tới, tốc độ km/h · ${rose.n} điểm${rose.calm ? ` (${rose.calm} lặng gió)` : ""}`}>
-      {rose.n ? <EChart option={option} ariaLabel="Hoa gió" /> : <Empty title="Chưa có số liệu gió" />}
-    </Panel>
-  );
-}
-const DIR_NAME: Record<string, string> = { B: "Bắc", "ĐB": "Đông Bắc", "Đ": "Đông", "ĐN": "Đông Nam", N: "Nam", TN: "Tây Nam", T: "Tây", TB: "Tây Bắc" };
-
-// ------------------------------------------------------------------ nhiệt độ – độ ẩm
-function TempHumidity({ stations, latest }: { stations: Station[]; latest: LatestMap }) {
-  const option = useMemo<EChartsOption>(() => ({
-    grid: { left: 40, right: 14, top: 30, bottom: 30 },
-    legend: { ...legendBase, top: 0, icon: "circle", itemWidth: 8 },
-    tooltip: { ...tooltipBase, trigger: "item", formatter: (p: unknown) => {
-      const d = (p as { data: { name: string; value: [number, number] } }).data;
-      return `${d.name}<br/>${fmtNumber(d.value[0], 1)} °C · ${fmtNumber(d.value[1], 0)} %`;
-    } },
-    xAxis: { type: "value", ...axisBase, scale: true, axisLabel: { ...axisBase.axisLabel, formatter: (v: number) => fmtNumber(v, 0) } },
-    yAxis: { type: "value", ...axisBase, scale: true, max: 100, axisLabel: { ...axisBase.axisLabel, formatter: "{value}%" } },
-    series: MACRO_ORDER.map((m) => ({
-      name: m, type: "scatter", symbolSize: 9,
-      itemStyle: { color: MACRO_COLOR[m], borderColor: "#0f1623", borderWidth: 1.5 },
-      data: stations.filter((s) => REGION_TO_MACRO[s.region_code] === m).flatMap((s) => {
-        const t = val(latest, s.station_id, "temperature_2m");
-        const h = val(latest, s.station_id, "relative_humidity_2m");
-        return t === null || h === null ? [] : [{ name: s.name, id: s.station_id, value: [t, h] }];
-      }),
-    })),
-  }), [stations, latest]);
-  return <EChart option={option} onClick={(p) => { const id = (p.data as { id?: string })?.id; if (id) navigate(`/station/${id}`); }}
-    ariaLabel="Tương quan nhiệt độ và độ ẩm" />;
-}
-
-// ------------------------------------------------------------------ mưa
-function RainPanel({ stations, latest }: { stations: Station[]; latest: LatestMap }) {
-  const top = useMemo(() => topN(stations, latest, "precip_1h", 10).filter((x) => x.v >= 0.1), [stations, latest]);
-  const option = useMemo<EChartsOption>(() => ({
-    grid: { left: 112, right: 40, top: 4, bottom: 4 },
-    tooltip: { ...tooltipBase, trigger: "item", formatter: (p: unknown) => { const d = p as { name: string; value: number }; return `${d.name}<br/><b>${fmtNumber(d.value, 1)} mm</b> trong 1 giờ qua`; } },
-    xAxis: { type: "value", show: false },
-    yAxis: { type: "category", inverse: true, data: top.map((x) => x.station.name), ...axisBase, axisLine: { show: false } },
-    series: [{ type: "bar", data: top.map((x) => ({ value: x.v, id: x.station.station_id })), barMaxWidth: 14,
-      itemStyle: { color: "#3987e5", borderRadius: [0, 4, 4, 0] },
-      label: { show: true, position: "right", color: INK.primary, fontSize: 11, formatter: (p: { value: unknown }) => fmtNumber(p.value as number, 1) } }],
-  }), [top]);
-  const reported = stations.filter((s) => val(latest, s.station_id, "precip_1h") !== null).length;
-  return (
-    <Panel className="h-[340px]" title="Mưa 1 giờ qua · nhiều nhất" subtitle={`${top.length} / ${reported} điểm có mưa ≥ 0,1 mm`}>
-      {top.length ? <EChart option={option} onClick={(p) => { const id = (p.data as { id?: string })?.id; if (id) navigate(`/station/${id}`); }} ariaLabel="Mưa 1 giờ" />
-        : <Empty title="Không có mưa trong 1 giờ qua" hint={`${reported} điểm báo số liệu mưa`} />}
-    </Panel>
-  );
-}
-
-// ------------------------------------------------------------------ xếp hạng tỉnh
-function ProvinceRanking({ stations, latest, metric }: { stations: Station[]; latest: LatestMap; metric: MetricKey }) {
-  const setProvince = useStore((s) => s.setProvince);
-  const sel = useStore((s) => s.province);
-  const rows = useMemo(() => Object.values(groupBy(stations, latest, metric, "province"))
-    .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity)), [stations, latest, metric]);
-  const vals = rows.map((r) => r.value).filter((v): v is number => v !== null);
-  // đại lượng có gốc 0 có nghĩa (mưa, gió, bụi, AQI) -> thanh từ 0; còn lại (nhiệt, ẩm, áp suất) -> chấm trên thang min–max
-  const zeroBased = ["precip_1h", "wind_speed_10m", "wind_gusts_10m", "pm2_5", "aqi"].includes(metric);
-  const lo = zeroBased ? 0 : Math.min(...vals);
-  const hi = Math.max(...vals, lo + 1e-9);
-  const meta = METRICS[metric];
-  return (
-    <ol className="space-y-0.5">
-      {rows.map((r, i) => (
-        <li key={r.key}>
-          <button onClick={() => setProvince(sel === r.key ? null : r.key)}
-            className={`flex w-full items-center gap-2 rounded-md px-1.5 py-[3px] text-left text-xs transition ${sel === r.key ? "bg-white/10" : "hover:bg-white/[0.05]"}`}>
-            <span className="w-5 text-right tabular-nums text-slate-500">{i + 1}</span>
-            <span className="w-28 truncate text-slate-200">{r.key}</span>
-            <span className={`relative flex-1 rounded-full ${zeroBased ? "h-2 bg-white/[0.04]" : "mx-1.5 h-px bg-white/15"}`}>
-              {r.value !== null && (zeroBased ? (
-                <span className="absolute inset-y-0 left-0 rounded-full" style={{
-                  width: `${Math.max(2, ((r.value - lo) / (hi - lo)) * 100)}%`, background: colorFor(metric, r.value),
-                }} />
-              ) : (
-                <span className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-panel" style={{
-                  left: `${((r.value - lo) / (hi - lo)) * 100}%`, background: colorFor(metric, r.value),
-                }} />
-              ))}
-            </span>
-            <span className="w-14 text-right tabular-nums text-slate-100">{fmtNumber(r.value, meta.decimals)}</span>
-          </button>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-// ------------------------------------------------------------------ luồng realtime
-function LiveFeed({ stations }: { stations: Station[] }) {
-  const recent = useStore((s) => s.recent);
-  const latest = useStore((s) => s.latest);
-  const source = useStore((s) => s.source);
-  const now = useNow(1000);
-  const byId = useMemo(() => Object.fromEntries(stations.map((s) => [s.station_id, s])), [stations]);
-  if (!recent.length) {
-    return <Empty title="Chưa có bản tin mới từ khi mở trang"
-      hint={source === "open_meteo" ? "Dữ liệu thật cập nhật mỗi 15–60 phút. Chọn “Giả lập” để thấy luồng mỗi 10 giây." : "Kiểm tra simulator: docker compose --profile sim up -d simulator"} />;
-  }
-  return (
-    <ul className="space-y-0.5">
-      {recent.map((r, i) => {
-        const s = byId[r.station_id];
-        const m = latest[r.station_id]?.metrics ?? {};
-        return (
-          <li key={`${r.station_id}-${r.at}-${i}`} className={`rounded-md px-2 py-1 text-xs transition-colors ${now - r.at < 4000 ? "bg-sky-500/10" : ""}`}>
-            <div className="flex items-center gap-2">
-              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${r.kind === "air" ? "bg-amber-400" : "bg-sky-400"}`} />
-              <a href={`#/station/${r.station_id}`} className="min-w-0 flex-1 truncate text-slate-200 hover:underline">{s?.name ?? r.station_id}
-                <span className="text-slate-500"> · {s?.province}</span></a>
-              {r.qc_flag === "suspect" && <span className="rounded bg-amber-400/15 px-1 text-[10px] text-amber-300">QC</span>}
-              <span className="shrink-0 text-[11px] text-slate-500">{ago(new Date(r.at).toISOString(), now)}</span>
-            </div>
-            <p className="truncate pl-3.5 tabular-nums text-slate-400">
-              {r.kind === "air" ? <>PM2.5 {fmtNumber(m.pm2_5, 0)} µg/m³ · AQI {fmtNumber(m.aqi, 0)}</>
-                : <>{fmtNumber(m.temperature_2m, 1)} °C · ẩm {fmtNumber(m.relative_humidity_2m, 0)}% · gió {fmtNumber(m.wind_speed_10m, 0)} km/h</>}
-            </p>
-          </li>
-        );
-      })}
-    </ul>
   );
 }

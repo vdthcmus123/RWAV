@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import { LiveFeed } from "../components/panels";
 import { Panel, Skeleton } from "../components/ui";
 import { api } from "../lib/api";
-import { useNow } from "../lib/hooks";
+import { useNow, useStations } from "../lib/hooks";
 import { ago, fmtNumber, fmtTime } from "../lib/metrics";
 import { useStore } from "../store";
 
@@ -16,6 +17,7 @@ export function SystemPage() {
   const sum = useQuery({ queryKey: ["summary"], queryFn: api.summary, refetchInterval: 10_000 });
   const { ws, messages, lastMessageAt, source } = useStore();
   const now = useNow(5000);
+  const stations = useStations();
   const src = sum.data?.sources ?? [];
   const fresh = (s: { source: string; latest: string | null }) =>
     s.latest !== null && (now - new Date(s.latest).getTime()) / 60000 < (STALE_MIN[s.source] ?? 60);
@@ -83,6 +85,7 @@ export function SystemPage() {
             </table>
           )}
         </Panel>
+        <div className="space-y-3">
         <Panel title="Trình duyệt này" subtitle="Kết nối realtime của trang">
           <dl className="grid grid-cols-2 gap-y-2 text-sm">
             <dt className="text-slate-400">Nguồn đang xem</dt><dd className="text-right text-slate-100">{source}</dd>
@@ -92,6 +95,10 @@ export function SystemPage() {
           </dl>
           <p className="mt-3 text-xs text-slate-500">Throughput theo topic, consumer lag và latency p50/p95 (Prometheus) sẽ bổ sung ở tuần 12.</p>
         </Panel>
+        <Panel className="h-[420px]" title="Luồng cập nhật realtime" subtitle="Bản tin mới nhất qua WebSocket" bodyClass="overflow-auto">
+          <LiveFeed stations={stations.data ?? []} />
+        </Panel>
+        </div>
       </div>
     </div>
   );

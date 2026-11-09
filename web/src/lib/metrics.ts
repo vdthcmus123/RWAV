@@ -26,8 +26,9 @@ export interface MetricMeta {
   seriesMetric: string;
 }
 
+// Nhiệt độ: xanh lam (lạnh, ≤ 10 °C) -> trung tính (~25 °C) -> đỏ (nóng, ≥ 40 °C)
 const HEAT: Stop[] = [
-  [10, "#fbf3dc"], [16, "#f7d98b"], [22, "#f2b14c"], [27, "#eb6834"], [32, "#d03b3b"], [36, "#9b1f30"], [40, "#5e1224"],
+  [10, "#1c5cab"], [15, "#3987e5"], [20, "#9ec5f4"], [25, "#f3ead2"], [29, "#f2b14c"], [33, "#eb6834"], [37, "#d03b3b"], [40, "#9b1f30"],
 ];
 const BLUE: Stop[] = [
   [0, "#1b2433"], [0.2, "#9ec5f4"], [2, "#3987e5"], [10, "#1c5cab"], [30, "#104281"], [60, "#0d366b"],

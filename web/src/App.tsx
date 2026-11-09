@@ -5,6 +5,7 @@ import { api } from "./lib/api";
 import { useStations } from "./lib/hooks";
 import { useRoute } from "./lib/router";
 import { useLive } from "./lib/useLive";
+import { Analysis } from "./pages/Analysis";
 import { Compare } from "./pages/Compare";
 import { Dashboard } from "./pages/Dashboard";
 import { Forecast } from "./pages/Forecast";
@@ -48,6 +49,7 @@ export default function App() {
 
   const view = (() => {
     switch (page) {
+      case "analysis": return <Analysis />;
       case "station": return <StationPage />;
       case "compare": return <Compare />;
       case "forecast": return <Forecast />;

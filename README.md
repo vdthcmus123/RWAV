@@ -242,11 +242,12 @@ Bật thêm simulator nếu muốn thấy bản đồ cập nhật mỗi 10 giâ
 
 | Trang | Đường dẫn | Nội dung |
 |---|---|---|
-| **Tổng quan** | `#/` | Bản đồ **chỉ lãnh thổ Việt Nam, 34 tỉnh/thành** (ranh giới sau 1/7/2025, có QĐ Hoàng Sa, Trường Sa), tô màu theo tỉnh (trung bình các điểm; AQI lấy điểm xấu nhất) hoặc theo điểm đo. Rê chuột vào tỉnh/điểm để xem số liệu, bấm tỉnh để phóng tới tỉnh và xem danh sách điểm, bấm điểm để mở trang Địa điểm, Esc để về toàn quốc. Bên phải: 5 KPI, diễn biến 48 giờ toàn quốc, phân bố VN_AQI, phân bố theo vùng, hoa gió, nhiệt độ–độ ẩm theo miền, mưa 1 giờ, xếp hạng 34 tỉnh, luồng cập nhật realtime |
+| **Tổng quan** | `#/` | Bản đồ **chỉ lãnh thổ Việt Nam, 34 tỉnh/thành** (ranh giới sau 1/7/2025, có QĐ Hoàng Sa, Trường Sa), tô màu theo tỉnh (trung bình các điểm; AQI lấy điểm xấu nhất) hoặc theo điểm đo; nhiệt độ từ xanh lam (≤ 10 °C) tới đỏ (≥ 40 °C). Rê chuột để xem số liệu, bấm tỉnh để phóng tới tỉnh, bấm điểm để mở trang Địa điểm, Esc để về toàn quốc. Bên phải: 5 KPI, diễn biến 48 giờ toàn quốc (trục co theo dữ liệu, có chế độ kèm min–max), VN_AQI, xếp hạng 34 tỉnh — vừa một màn hình |
+| **Phân tích** | `#/analysis` | Phân bố theo vùng (mỗi chấm một điểm), tóm tắt theo 3 miền, hoa gió, nhiệt độ – độ ẩm, mưa 1 giờ |
 | **Địa điểm** | `#/station/{id}` | Giá trị hiện tại 8 biến; câu tóm tắt "cao/thấp hơn trung bình cùng giờ bao nhiêu" tính từ dữ liệu; biểu đồ nhiệt độ, độ ẩm, áp suất, PM2.5 có **dải khí hậu nền p05–p95**, tooltip hiện độ lệch và z-score; mưa, gió, VN_AQI theo mức. Chọn 24 giờ – 30 ngày |
 | **So sánh** | `#/compare?ids=…&var=…&h=…` | Tối đa 4 điểm (màu cố định theo ô), chuỗi thời gian, chu kỳ ngày, bảng thống kê và độ lệch khí hậu. URL chia sẻ được |
 | **Dự báo** | `#/forecast?id=…` | 7 thẻ ngày (thời tiết, max/min, mưa, xác suất mưa, gió giật, UV, AQI cao nhất), biểu đồ giờ nhiệt độ/cảm nhận, mưa, xác suất mưa, VN_AQI dự báo |
-| **Hệ thống** | `#/system` | Trạng thái API/DB/Redis, sơ đồ pipeline, số bản ghi theo nguồn trong 1 giờ |
+| **Hệ thống** | `#/system` | Trạng thái API/DB/Redis, sơ đồ pipeline, số bản ghi theo nguồn trong 1 giờ, luồng cập nhật realtime |
 | Bất thường, Cảnh báo, AI Analyst, Replay | `#/anomalies` … | Khung trang + phạm vi sẽ làm (tuần 7, 8, 10–11, 12). Trang Cảnh báo đã có bảng ngưỡng hazard và "kiểm tra nhanh" theo số liệu hiện tại |
 
 - **Ranh giới tỉnh:** `web/public/geo/vn34.json` (~400 KB) tạo bằng `scripts/build_vn_geo.py` từ dữ liệu của Nguyễn Duy Liêm (2025). Không cần bản đồ nền bên ngoài nên chạy được cả khi offline.

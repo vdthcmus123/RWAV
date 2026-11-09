@@ -5,9 +5,9 @@ import type { LiveMessage } from "./types";
 
 describe("metrics", () => {
   it("nội suy màu khớp điểm mốc và chặn hai đầu", () => {
-    expect(colorFor("temperature_2m", 27)).toBe("#eb6834");
-    expect(colorFor("temperature_2m", -5)).toBe("#fbf3dc");
-    expect(colorFor("temperature_2m", 99)).toBe("#5e1224");
+    expect(colorFor("temperature_2m", 33)).toBe("#eb6834");
+    expect(colorFor("temperature_2m", -5)).toBe("#1c5cab");
+    expect(colorFor("temperature_2m", 99)).toBe("#9b1f30");
     expect(colorFor("temperature_2m", null)).toBe("#6b7280");
   });
   it("AQI theo mức VN_AQI", () => {

@@ -416,8 +416,9 @@ function Legend({ metric, mode }: { metric: MetricKey; mode: "province" | "stati
             }).join(", ")})`,
           }} />
           <div className="mt-1 flex justify-between text-[11px] tabular-nums text-slate-400">
-            <span>≤ {fmtNumber(meta.stops[0][0], meta.stops[0][0] % 1 ? 1 : 0)}</span>
-            <span>≥ {fmtNumber(meta.stops[meta.stops.length - 1][0], 0)}</span>
+            <span>≤ {fmtNumber(meta.stops[0][0], meta.stops[0][0] % 1 ? 1 : 0)}{metric === "temperature_2m" ? " · lạnh" : ""}</span>
+            {metric === "temperature_2m" && <span>25</span>}
+            <span>{metric === "temperature_2m" ? "nóng · " : ""}≥ {fmtNumber(meta.stops[meta.stops.length - 1][0], 0)}</span>
           </div>
         </>
       )}

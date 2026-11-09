@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { useNow } from "../lib/hooks";
+import { useNow, useStations } from "../lib/hooks";
 import { ago } from "../lib/metrics";
 import { href, useRoute } from "../lib/router";
 import type { Source } from "../lib/types";
@@ -13,19 +13,21 @@ export interface NavItem {
   icon: IconName;
   title: string;
   desc: string;
+  group: "Theo dõi" | "Thông minh" | "Vận hành";
   soon?: string;
 }
 
 export const NAV: NavItem[] = [
-  { path: "/", label: "Tổng quan", icon: "dashboard", title: "Tổng quan", desc: "Bản đồ 34 tỉnh/thành và tình hình thời tiết – không khí toàn quốc" },
-  { path: "/station", label: "Địa điểm", icon: "pin", title: "Chi tiết địa điểm", desc: "Chuỗi thời gian so với khí hậu nền (1995–2024)" },
-  { path: "/compare", label: "So sánh", icon: "compare", title: "So sánh địa điểm", desc: "Đặt nhiều điểm cạnh nhau trên cùng một biến" },
-  { path: "/forecast", label: "Dự báo", icon: "forecast", title: "Dự báo 7 ngày", desc: "Thời tiết và VN_AQI dự báo theo giờ (Open-Meteo, CAMS)" },
-  { path: "/anomalies", label: "Bất thường", icon: "anomaly", title: "Anomaly Explorer", desc: "Bất thường so với khí hậu nền theo vị trí – mùa – giờ", soon: "T7" },
-  { path: "/alerts", label: "Cảnh báo", icon: "alert", title: "Cảnh báo", desc: "Cảnh báo nguy hiểm có vòng đời Open → Escalated → Resolved", soon: "T8" },
-  { path: "/analyst", label: "AI Analyst", icon: "ai", title: "AI Analyst", desc: "Hỏi đáp tiếng Việt trên dữ liệu live, mọi con số có bằng chứng", soon: "T10" },
-  { path: "/replay", label: "Replay & Giả lập", icon: "replay", title: "Replay & Simulator", desc: "Phát lại sự kiện lịch sử và bơm bất thường có nhãn", soon: "T12" },
-  { path: "/system", label: "Hệ thống", icon: "system", title: "Sức khoẻ hệ thống", desc: "Trạng thái pipeline Kafka → QC → TimescaleDB → API" },
+  { path: "/", label: "Tổng quan", icon: "dashboard", group: "Theo dõi", title: "Tổng quan", desc: "Bản đồ 34 tỉnh/thành và tình hình thời tiết – không khí toàn quốc" },
+  { path: "/analysis", label: "Phân tích", icon: "analysis", group: "Theo dõi", title: "Phân tích hiện trạng", desc: "Phân bố theo vùng, theo miền, gió, nhiệt – ẩm và mưa của số liệu mới nhất" },
+  { path: "/station", label: "Địa điểm", icon: "pin", group: "Theo dõi", title: "Chi tiết địa điểm", desc: "Chuỗi thời gian so với khí hậu nền (1995–2024)" },
+  { path: "/compare", label: "So sánh", icon: "compare", group: "Theo dõi", title: "So sánh địa điểm", desc: "Đặt nhiều điểm cạnh nhau trên cùng một biến" },
+  { path: "/forecast", label: "Dự báo", icon: "forecast", group: "Theo dõi", title: "Dự báo 7 ngày", desc: "Thời tiết và VN_AQI dự báo theo giờ (Open-Meteo, CAMS)" },
+  { path: "/anomalies", label: "Bất thường", icon: "anomaly", group: "Thông minh", title: "Anomaly Explorer", desc: "Bất thường so với khí hậu nền theo vị trí – mùa – giờ", soon: "T7" },
+  { path: "/alerts", label: "Cảnh báo", icon: "alert", group: "Thông minh", title: "Cảnh báo", desc: "Cảnh báo nguy hiểm có vòng đời Open → Escalated → Resolved", soon: "T8" },
+  { path: "/analyst", label: "AI Analyst", icon: "ai", group: "Thông minh", title: "AI Analyst", desc: "Hỏi đáp tiếng Việt trên dữ liệu live, mọi con số có bằng chứng", soon: "T10" },
+  { path: "/replay", label: "Replay & Giả lập", icon: "replay", group: "Thông minh", title: "Replay & Simulator", desc: "Phát lại sự kiện lịch sử và bơm bất thường có nhãn", soon: "T12" },
+  { path: "/system", label: "Hệ thống", icon: "system", group: "Vận hành", title: "Sức khoẻ hệ thống", desc: "Trạng thái pipeline Kafka → QC → TimescaleDB → API, luồng realtime" },
 ];
 
 export function activeNav(path: string): NavItem {
@@ -33,52 +35,103 @@ export function activeNav(path: string): NavItem {
   return NAV.find((n) => n.path === first) ?? NAV[0];
 }
 
+function Logo({ size = 40 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden className="shrink-0 drop-shadow-[0_4px_12px_rgba(56,189,248,0.25)]">
+      <defs>
+        <linearGradient id="rwav-bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#0ea5e9" />
+          <stop offset="1" stopColor="#4f46e5" />
+        </linearGradient>
+        <linearGradient id="rwav-sun" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fde68a" />
+          <stop offset="1" stopColor="#f59e0b" />
+        </linearGradient>
+      </defs>
+      <rect width="40" height="40" rx="11" fill="url(#rwav-bg)" />
+      <rect x="0.5" y="0.5" width="39" height="39" rx="10.5" fill="none" stroke="#ffffff" strokeOpacity="0.18" />
+      <circle cx="27.5" cy="12.5" r="5" fill="url(#rwav-sun)" />
+      <path d="M7 21.5c3.2-3.6 6.4-3.6 9.6 0s6.4 3.6 9.6 0 4.8-2.7 6.8-1.3" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" />
+      <path d="M7 28.5c3.2-3.6 6.4-3.6 9.6 0s6.4 3.6 9.6 0 4.8-2.7 6.8-1.3" stroke="#fff" strokeOpacity="0.55" strokeWidth="2.6" fill="none" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function StatusCard({ collapsed }: { collapsed: boolean }) {
+  const { ws, lastMessageAt, source, latest } = useStore();
+  const { data: stations } = useStations();
+  const now = useNow(1000);
+  const reporting = Object.keys(latest).length;
+  const dot = ws === "open" ? "bg-emerald-400" : ws === "connecting" ? "bg-amber-400" : "bg-rose-500";
+  const text = ws === "open" ? "Đang nhận realtime" : ws === "connecting" ? "Đang kết nối…" : "Mất kết nối";
+  const pulse = (
+    <span className="relative flex h-2.5 w-2.5 shrink-0">
+      {ws === "open" && <span className={`absolute inset-0 animate-ping rounded-full ${dot} opacity-60`} />}
+      <span className={`relative h-2.5 w-2.5 rounded-full ${dot}`} />
+    </span>
+  );
+  if (collapsed) return <div className="grid place-items-center py-3" title={text}>{pulse}</div>;
+  return (
+    <div className="rounded-xl border border-white/[0.07] bg-white/[0.03] p-3">
+      <p className="flex items-center gap-2 text-[12.5px] font-medium text-slate-100">{pulse}{text}</p>
+      <dl className="mt-2.5 grid grid-cols-2 gap-y-1.5 text-[11.5px]">
+        <dt className="text-slate-500">Nguồn</dt><dd className="text-right text-slate-300">{source === "simulator" ? "Giả lập" : "Open-Meteo"}</dd>
+        <dt className="text-slate-500">Điểm có số liệu</dt><dd className="text-right tabular-nums text-slate-300">{reporting}/{stations?.length ?? "–"}</dd>
+        <dt className="text-slate-500">Bản tin cuối</dt><dd className="text-right text-slate-300">{lastMessageAt ? ago(new Date(lastMessageAt).toISOString(), now) : "–"}</dd>
+      </dl>
+    </div>
+  );
+}
+
 function Sidebar() {
   const { path } = useRoute();
   const collapsed = useStore((s) => s.sidebarCollapsed);
   const toggle = useStore((s) => s.toggleSidebar);
   const cur = activeNav(path);
+  const groups = ["Theo dõi", "Thông minh", "Vận hành"] as const;
   return (
-    <aside className={`flex shrink-0 flex-col border-r border-white/[0.06] bg-ink-900/80 transition-[width] ${collapsed ? "w-[60px]" : "w-[212px]"}`}>
-      <a href={href("/")} className="flex h-14 items-center gap-2.5 px-4">
-        <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden>
-          <rect width="32" height="32" rx="8" fill="#0f2a4a" />
-          <path d="M9 22c3-8 6-12 9-12s4 3 6 3" stroke="#3987e5" strokeWidth="2.4" fill="none" strokeLinecap="round" />
-          <circle cx="11" cy="11" r="3" fill="#f2b14c" />
-        </svg>
+    <aside className={`flex shrink-0 flex-col border-r border-white/[0.06] bg-gradient-to-b from-ink-900 to-ink-950 transition-[width] ${collapsed ? "w-[72px]" : "w-[248px]"}`}>
+      <a href={href("/")} className={`flex h-[76px] items-center gap-3 border-b border-white/[0.06] ${collapsed ? "justify-center" : "px-5"}`}>
+        <Logo size={collapsed ? 38 : 42} />
         {!collapsed && (
           <div className="leading-tight">
-            <p className="text-[15px] font-bold tracking-tight text-white">RWAV</p>
-            <p className="text-[10.5px] text-slate-400">Weather & Air · Việt Nam</p>
+            <p className="bg-gradient-to-r from-white to-sky-200 bg-clip-text text-[22px] font-extrabold tracking-tight text-transparent">RWAV</p>
+            <p className="whitespace-nowrap text-[11.5px] text-slate-400">Thời tiết · Không khí Việt Nam</p>
           </div>
         )}
       </a>
-      <nav className="flex-1 space-y-0.5 px-2 py-2" aria-label="Điều hướng">
-        {NAV.map((n, i) => {
-          const on = n === cur;
-          return (
-            <div key={n.path}>
-              {i === 4 && <div className="mx-2 my-2 border-t border-white/[0.06]" />}
-              {i === 8 && <div className="mx-2 my-2 border-t border-white/[0.06]" />}
-              <a href={href(n.path)} title={collapsed ? n.label : undefined}
-                className={`group flex items-center gap-3 rounded-lg px-2.5 py-2 text-[13px] transition ${
-                  on ? "bg-sky-500/15 font-medium text-sky-200" : "text-slate-300 hover:bg-white/[0.05] hover:text-white"}`}>
-                <Icon name={n.icon} className={on ? "text-sky-300" : "text-slate-400 group-hover:text-slate-200"} />
-                {!collapsed && <span className="flex-1 truncate">{n.label}</span>}
-                {!collapsed && n.soon && (
-                  <span className="rounded bg-white/[0.06] px-1.5 py-px text-[10px] text-slate-400" title={`Hoàn thiện ở tuần ${n.soon.slice(1)}`}>
-                    {n.soon}
-                  </span>
-                )}
-              </a>
+      <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-5" aria-label="Điều hướng">
+        {groups.map((g) => (
+          <div key={g}>
+            {!collapsed && <p className="mb-1.5 px-3 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-slate-500">{g}</p>}
+            {collapsed && g !== "Theo dõi" && <div className="mx-3 mb-2 border-t border-white/[0.06]" />}
+            <div className="space-y-1">
+              {NAV.filter((n) => n.group === g).map((n) => {
+                const on = n === cur;
+                return (
+                  <a key={n.path} href={href(n.path)} title={collapsed ? n.label : undefined}
+                    className={`group relative flex items-center gap-3 rounded-lg py-2.5 text-[14px] transition ${collapsed ? "justify-center px-0" : "px-3"} ${
+                      on ? "bg-sky-500/15 font-medium text-sky-100" : "text-slate-300 hover:bg-white/[0.05] hover:text-white"}`}>
+                    {on && <span className="absolute inset-y-2 left-0 w-[3px] rounded-r bg-sky-400" />}
+                    <Icon name={n.icon} size={20} className={on ? "text-sky-300" : "text-slate-400 group-hover:text-slate-200"} />
+                    {!collapsed && <span className="flex-1 truncate">{n.label}</span>}
+                    {!collapsed && n.soon && (
+                      <span className="rounded bg-white/[0.06] px-1.5 py-px text-[10px] text-slate-400" title={`Hoàn thiện ở tuần ${n.soon.slice(1)}`}>{n.soon}</span>
+                    )}
+                  </a>
+                );
+              })}
             </div>
-          );
-        })}
+          </div>
+        ))}
       </nav>
-      <button onClick={toggle} className="m-2 flex items-center justify-center rounded-lg py-2 text-slate-500 hover:bg-white/[0.05] hover:text-slate-200"
-        aria-label={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}>
-        <Icon name="chevron" className={collapsed ? "rotate-180" : ""} />
-      </button>
+      <div className="space-y-2 border-t border-white/[0.06] p-3">
+        <StatusCard collapsed={collapsed} />
+        <button onClick={toggle} className="flex w-full items-center justify-center gap-2 rounded-lg py-2 text-xs text-slate-500 hover:bg-white/[0.05] hover:text-slate-200"
+          aria-label={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}>
+          <Icon name="chevron" size={16} className={collapsed ? "rotate-180" : ""} />{!collapsed && "Thu gọn"}
+        </button>
+      </div>
     </aside>
   );
 }
@@ -95,10 +148,8 @@ const clock = new Intl.DateTimeFormat("vi-VN", {
 function Topbar() {
   const { path } = useRoute();
   const nav = activeNav(path);
-  const { source, setSource, ws, lastMessageAt, messages } = useStore();
+  const { source, setSource } = useStore();
   const now = useNow(1000);
-  const dot = ws === "open" ? "bg-emerald-400" : ws === "connecting" ? "bg-amber-400" : "bg-rose-500";
-  const wsText = ws === "open" ? "Realtime" : ws === "connecting" ? "Đang kết nối…" : "Mất kết nối";
   return (
     <header className="flex h-14 shrink-0 items-center gap-4 border-b border-white/[0.06] bg-ink-950/80 px-5 backdrop-blur">
       <div className="min-w-0">
@@ -107,14 +158,6 @@ function Topbar() {
       </div>
       <div className="ml-auto flex items-center gap-4">
         <Segmented label="Nguồn dữ liệu" value={source} onChange={setSource} options={SOURCES} />
-        <div className="hidden items-center gap-2 text-xs text-slate-300 md:flex" title={`${messages} bản tin realtime từ khi mở trang`}>
-          <span className="relative flex h-2 w-2">
-            {ws === "open" && <span className={`absolute inset-0 animate-ping rounded-full ${dot} opacity-60`} />}
-            <span className={`relative h-2 w-2 rounded-full ${dot}`} />
-          </span>
-          <span>{wsText}</span>
-          {lastMessageAt && <span className="text-slate-500">· {ago(new Date(lastMessageAt).toISOString(), now)}</span>}
-        </div>
         <span className="hidden text-xs tabular-nums text-slate-400 lg:inline">{clock.format(now)}</span>
       </div>
     </header>
