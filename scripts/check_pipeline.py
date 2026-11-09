@@ -24,6 +24,16 @@ from rwav_common.schemas import METRIC_TO_COLUMN  # noqa: E402
 from rwav_common.settings import get_settings  # noqa: E402
 
 COLS = list(dict.fromkeys(METRIC_TO_COLUMN.values()))
+AQ_COLS = {"pm2_5", "pm10", "aqi"}
+
+
+def completeness_expr(col: str) -> str:
+    """Tỉ lệ không NULL, tính trên dòng cùng loại (bụi: có PM; thời tiết: có nhiệt độ)."""
+    row_kind = "(pm2_5 IS NOT NULL OR pm10 IS NOT NULL)" if col in AQ_COLS else "temperature_2m IS NOT NULL"
+    return f"avg(({col} IS NOT NULL)::int) FILTER (WHERE {row_kind}) AS {col}"
+
+
+COMPLETENESS_SQL = ", ".join(completeness_expr(c) for c in COLS)
 
 
 async def main(hours: int) -> int:
@@ -33,9 +43,11 @@ async def main(hours: int) -> int:
     try:
         n_st = await conn.fetchval("SELECT count(*) FROM stations")
         rows = await conn.fetch(
+            # mức đầy đủ tính riêng trên dòng thời tiết (có nhiệt độ) và dòng bụi (có PM2.5),
+            # vì hai loại có mốc thời gian khác nhau (15 phút vs 1 giờ) nên thường nằm ở dòng khác nhau
             f"""SELECT source, count(*) AS n, count(DISTINCT station_id) AS stations,
                        max(event_time) AS latest, avg(extract(epoch FROM ingest_time - event_time)) AS lag_s,
-                       {", ".join(f"avg(({c} IS NOT NULL)::int) AS {c}" for c in COLS)}
+                       {COMPLETENESS_SQL}
                 FROM observations WHERE event_time > now() - make_interval(hours => $1)
                 GROUP BY source ORDER BY source""", hours)
         if not rows:
@@ -44,17 +56,20 @@ async def main(hours: int) -> int:
         for r in rows:
             age = await conn.fetchval("SELECT extract(epoch FROM now() - $1::timestamptz)", r["latest"])
             print(f"\n== {r['source']}: {r['n']:,} dòng · {r['stations']}/{n_st} trạm · mới nhất "
-                  f"{r['latest']:%Y-%m-%d %H:%M} UTC ({age / 60:.0f} phút trước) · trễ ingest TB {r['lag_s']:.0f}s")
+                  f"{r['latest']:%Y-%m-%d %H:%M} UTC ({age / 60:.0f} phút trước) · "
+                  f"mốc số liệu → vào DB TB {r['lag_s']:.0f}s")
             filled = [f"{c} {r[c]:.0%}" for c in COLS if r[c] and r[c] > 0]
             print("   đủ dữ liệu: " + ", ".join(filled))
-        hourly = await conn.fetch(
-            """SELECT station_id, bucket, round(temp_avg::numeric, 1) AS t, round(precip_sum::numeric, 2) AS mua,
-                      round(pm25_avg::numeric, 1) AS pm25, n_obs
-               FROM obs_hourly WHERE station_id = 'VN-HN-001' ORDER BY bucket DESC LIMIT 5""")
-        print("\nobs_hourly (Hà Nội, 5 giờ gần nhất):")
-        for h in hourly:
-            print(f"   {h['bucket']:%d/%m %H:%M} UTC  T={h['t']}°C  mưa={h['mua']} mm  "
-                  f"PM2.5={h['pm25']}  n={h['n_obs']}")
+        for r in rows:
+            hourly = await conn.fetch(
+                """SELECT bucket, round(temp_avg::numeric, 1) AS t, round(precip_sum::numeric, 2) AS mua,
+                          round(pm25_avg::numeric, 1) AS pm25, n_obs
+                   FROM obs_hourly WHERE station_id = 'VN-HN-001' AND source = $1
+                   ORDER BY bucket DESC LIMIT 3""", r["source"])
+            print(f"\nobs_hourly · Hà Nội · {r['source']} (3 giờ gần nhất):")
+            for h in hourly:
+                print(f"   {h['bucket']:%d/%m %H:%M} UTC  T={h['t']}°C  mưa={h['mua']} mm  "
+                      f"PM2.5={h['pm25']}  n={h['n_obs']}")
         ok = any(r["stations"] == n_st for r in rows)
         print("\n✔ Pipeline có dữ liệu cho đủ trạm." if ok else "\n⚠ Chưa nguồn nào đủ trạm (có thể vừa khởi động).")
         return 0

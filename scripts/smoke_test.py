@@ -1,6 +1,7 @@
 """Kiểm tra nhanh hạ tầng sau `docker compose up -d`.
 
-1. Kafka: đủ topic; gửi N Observation vào raw.weather rồi đọc lại đúng N bản ghi.
+1. Kafka: đủ topic; gửi N Observation vào topic `control` (không service nào ghi DB từ topic này,
+   để dữ liệu thử không lọt vào bảng observations) rồi đọc lại đúng N bản ghi.
 2. TimescaleDB: extension timescaledb, số trạm đã seed, hypertable & continuous aggregate.
 3. Ghi thử 1 dòng observations (source='simulator') rồi xóa.
 4. Redis: PING.
@@ -63,12 +64,12 @@ async def check_kafka() -> bool:
                 metrics={"temperature_2m": 30.0 + i * 0.1, "relative_humidity_2m": 70.0},
                 trace_id=f"smoke-{run_id}-{i}",
             )
-            await send_model(producer, Topic.RAW_WEATHER, obs, key=obs.station_id)
+            await send_model(producer, Topic.CONTROL, obs, key=obs.station_id)
         await producer.flush()
     finally:
         await producer.stop()
 
-    consumer = await create_consumer([Topic.RAW_WEATHER], group_id=f"smoke-{run_id}")
+    consumer = await create_consumer([Topic.CONTROL], group_id=f"smoke-{run_id}")
     seen = 0
     try:
         deadline = time.monotonic() + 20
