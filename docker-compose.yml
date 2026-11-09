@@ -1,0 +1,117 @@
+# RWAV — hạ tầng phát triển (Giai đoạn 1)
+# Chạy:  docker compose up -d
+# Các service ứng dụng (ingestor, qc-processor, ...) sẽ được bổ sung ở các tuần sau.
+
+name: rwav
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  # ---------------------------------------------------------------- Kafka (KRaft, 1 node)
+  kafka:
+    <<: *restart
+    image: apache/kafka:3.8.0
+    container_name: rwav-kafka
+    hostname: kafka
+    ports:
+      - "${KAFKA_HOST_PORT:-29092}:29092"   # cho client chạy trên máy host
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,PLAINTEXT_HOST://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:${KAFKA_HOST_PORT:-29092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-UldBVi1kZXYtY2x1c3Rlcg}   # base64 UUID 22 ký tự
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"   # topic chỉ được tạo bởi kafka-init
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    mem_limit: 1g
+
+  # Tạo toàn bộ topic theo thiết kế mục 6.1 (chạy một lần rồi thoát)
+  kafka-init:
+    image: apache/kafka:3.8.0
+    container_name: rwav-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    volumes:
+      - ./scripts/kafka/create_topics.sh:/create_topics.sh:ro
+    entrypoint: ["/bin/bash", "/create_topics.sh"]
+    environment:
+      BOOTSTRAP: kafka:9092
+    restart: "no"
+
+  kafka-ui:
+    <<: *restart
+    image: provectuslabs/kafka-ui:v0.7.2
+    container_name: rwav-kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "${KAFKA_UI_PORT:-8080}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: rwav
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: "true"
+    mem_limit: 512m
+
+  # ---------------------------------------------------------------- TimescaleDB
+  timescaledb:
+    <<: *restart
+    image: timescale/timescaledb:2.17.2-pg16
+    container_name: rwav-timescaledb
+    ports:
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-rwav}
+      POSTGRES_USER: ${POSTGRES_USER:-rwav}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwav}
+      TZ: UTC
+    volumes:
+      - tsdb-data:/var/lib/postgresql/data
+      # Các file *.sql trong db/migrations chạy theo thứ tự tên khi DB khởi tạo lần đầu
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
+      - ./config:/seed:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rwav} -d ${POSTGRES_DB:-rwav}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 1g
+
+  # ---------------------------------------------------------------- Redis
+  redis:
+    <<: *restart
+    image: redis:7.4-alpine
+    container_name: rwav-redis
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "${REDIS_HOST_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 320m
+
+volumes:
+  kafka-data:
+  tsdb-data:

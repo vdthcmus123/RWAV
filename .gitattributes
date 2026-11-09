@@ -1,0 +1,5 @@
+# Script shell chạy trong container Linux: bắt buộc LF để không lỗi "\r: command not found"
+*.sh   text eol=lf
+*.sql  text eol=lf
+*.csv  text eol=lf
+*.yml  text eol=lf

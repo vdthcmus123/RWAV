@@ -1,0 +1,67 @@
+station_id,name,province,region,region_code,lat,lon,elevation_m,kind
+VN-HN-001,Hà Nội,Hà Nội,Đồng bằng Bắc Bộ,dbbb,21.0285,105.8542,10,province_center
+VN-HUE-001,Huế,Huế,Trung Trung Bộ,ttb,16.4637,107.5909,5,province_center
+VN-HP-001,Hải Phòng,Hải Phòng,Đồng bằng Bắc Bộ,dbbb,20.8449,106.6881,5,province_center
+VN-DN-001,Đà Nẵng,Đà Nẵng,Trung Trung Bộ,ttb,16.0544,108.2022,5,province_center
+VN-HCM-001,TP. Hồ Chí Minh,TP. Hồ Chí Minh,Nam Bộ,nb,10.7769,106.7009,5,province_center
+VN-CT-001,Cần Thơ,Cần Thơ,Nam Bộ,nb,10.0452,105.7469,3,province_center
+VN-LCU-001,Lai Châu,Lai Châu,Tây Bắc Bộ,tbb,22.3964,103.4582,900,province_center
+VN-DB-001,Điện Biên Phủ,Điện Biên,Tây Bắc Bộ,tbb,21.3860,103.0230,480,province_center
+VN-SL-001,Sơn La,Sơn La,Tây Bắc Bộ,tbb,21.3256,103.9188,600,province_center
+VN-LS-001,Lạng Sơn,Lạng Sơn,Đông Bắc Bộ,dbb,21.8537,106.7615,260,province_center
+VN-QNH-001,Hạ Long,Quảng Ninh,Đông Bắc Bộ,dbb,20.9517,107.0806,10,province_center
+VN-TH-001,Thanh Hóa,Thanh Hóa,Bắc Trung Bộ,btb,19.8067,105.7852,5,province_center
+VN-NA-001,Vinh,Nghệ An,Bắc Trung Bộ,btb,18.6796,105.6813,5,province_center
+VN-HT-001,Hà Tĩnh,Hà Tĩnh,Bắc Trung Bộ,btb,18.3428,105.9057,5,province_center
+VN-CB-001,Cao Bằng,Cao Bằng,Đông Bắc Bộ,dbb,22.6657,106.2577,200,province_center
+VN-TQ-001,Tuyên Quang,Tuyên Quang,Đông Bắc Bộ,dbb,21.8236,105.2140,40,province_center
+VN-LC-001,Yên Bái,Lào Cai,Tây Bắc Bộ,tbb,21.7229,104.9113,60,province_center
+VN-TN-001,Thái Nguyên,Thái Nguyên,Đông Bắc Bộ,dbb,21.5942,105.8482,35,province_center
+VN-PT-001,Việt Trì,Phú Thọ,Đông Bắc Bộ,dbb,21.3227,105.4019,20,province_center
+VN-BN-001,Bắc Giang,Bắc Ninh,Đông Bắc Bộ,dbb,21.2731,106.1946,10,province_center
+VN-HY-001,Hưng Yên,Hưng Yên,Đồng bằng Bắc Bộ,dbbb,20.6464,106.0511,3,province_center
+VN-NB-001,Ninh Bình,Ninh Bình,Đồng bằng Bắc Bộ,dbbb,20.2506,105.9745,3,province_center
+VN-QT-001,Đồng Hới,Quảng Trị,Bắc Trung Bộ,btb,17.4689,106.6223,5,province_center
+VN-QNG-001,Quảng Ngãi,Quảng Ngãi,Trung Trung Bộ,ttb,15.1205,108.7923,5,province_center
+VN-GL-001,Quy Nhơn,Gia Lai,Nam Trung Bộ,ntb,13.7820,109.2192,5,province_center
+VN-KH-001,Nha Trang,Khánh Hòa,Nam Trung Bộ,ntb,12.2388,109.1967,5,province_center
+VN-LD-001,Đà Lạt,Lâm Đồng,Tây Nguyên,tn,11.9404,108.4583,1500,province_center
+VN-DL-001,Buôn Ma Thuột,Đắk Lắk,Tây Nguyên,tn,12.6667,108.0500,500,province_center
+VN-DNA-001,Biên Hòa,Đồng Nai,Nam Bộ,nb,10.9574,106.8427,10,province_center
+VN-TNI-001,Tân An,Tây Ninh,Nam Bộ,nb,10.5359,106.4137,3,province_center
+VN-VL-001,Vĩnh Long,Vĩnh Long,Nam Bộ,nb,10.2537,105.9722,3,province_center
+VN-DT-001,Mỹ Tho,Đồng Tháp,Nam Bộ,nb,10.3600,106.3600,3,province_center
+VN-CM-001,Cà Mau,Cà Mau,Nam Bộ,nb,9.1769,105.1524,2,province_center
+VN-AG-001,Rạch Giá,An Giang,Nam Bộ,nb,10.0125,105.0809,2,province_center
+VN-LC-101,Sa Pa,Lào Cai,Tây Bắc Bộ,tbb,22.3364,103.8438,1550,grid
+VN-LC-102,Lào Cai (TP),Lào Cai,Tây Bắc Bộ,tbb,22.4856,103.9707,90,grid
+VN-LC-103,Mù Cang Chải,Lào Cai,Tây Bắc Bộ,tbb,21.8500,104.0900,1000,grid
+VN-SL-101,Mộc Châu,Sơn La,Tây Bắc Bộ,tbb,20.8500,104.6300,1000,grid
+VN-TQ-101,Hà Giang,Tuyên Quang,Đông Bắc Bộ,dbb,22.8233,104.9836,110,grid
+VN-TN-101,Bắc Kạn,Thái Nguyên,Đông Bắc Bộ,dbb,22.1470,105.8350,170,grid
+VN-QNH-101,Móng Cái,Quảng Ninh,Đông Bắc Bộ,dbb,21.5247,107.9663,10,grid
+VN-QNH-102,Cô Tô,Quảng Ninh,Đông Bắc Bộ,dbb,20.9700,107.7600,10,grid
+VN-HP-101,Cát Bà,Hải Phòng,Đồng bằng Bắc Bộ,dbbb,20.7275,107.0478,10,grid
+VN-HP-102,Bạch Long Vĩ,Hải Phòng,Đồng bằng Bắc Bộ,dbbb,20.1300,107.7300,5,grid
+VN-NA-101,Tương Dương,Nghệ An,Bắc Trung Bộ,btb,19.2800,104.4400,100,grid
+VN-HT-101,Kỳ Anh,Hà Tĩnh,Bắc Trung Bộ,btb,18.0700,106.2900,5,grid
+VN-QT-101,Đông Hà,Quảng Trị,Bắc Trung Bộ,btb,16.8163,107.1003,10,grid
+VN-QT-102,Cồn Cỏ,Quảng Trị,Bắc Trung Bộ,btb,17.1600,107.3400,5,grid
+VN-DN-101,Tam Kỳ,Đà Nẵng,Trung Trung Bộ,ttb,15.5736,108.4740,5,grid
+VN-DN-102,Hội An,Đà Nẵng,Trung Trung Bộ,ttb,15.8800,108.3300,3,grid
+VN-DN-103,Trà My,Đà Nẵng,Trung Trung Bộ,ttb,15.3500,108.2300,200,grid
+VN-QNG-101,Lý Sơn,Quảng Ngãi,Trung Trung Bộ,ttb,15.3800,109.1200,10,grid
+VN-QNG-102,Kon Tum,Quảng Ngãi,Tây Nguyên,tn,14.3500,108.0000,520,grid
+VN-GL-101,Pleiku,Gia Lai,Tây Nguyên,tn,13.9833,108.0000,780,grid
+VN-DL-101,Tuy Hòa,Đắk Lắk,Nam Trung Bộ,ntb,13.0955,109.3209,5,grid
+VN-KH-101,Phan Rang,Khánh Hòa,Nam Trung Bộ,ntb,11.5649,108.9886,10,grid
+VN-LD-101,Gia Nghĩa,Lâm Đồng,Tây Nguyên,tn,12.0000,107.6900,600,grid
+VN-LD-102,Phan Thiết,Lâm Đồng,Nam Trung Bộ,ntb,10.9289,108.1021,10,grid
+VN-HCM-101,Vũng Tàu,TP. Hồ Chí Minh,Nam Bộ,nb,10.3460,107.0843,5,grid
+VN-HCM-102,Côn Đảo,TP. Hồ Chí Minh,Nam Bộ,nb,8.6833,106.6000,10,grid
+VN-VL-101,Bến Tre,Vĩnh Long,Nam Bộ,nb,10.2415,106.3759,2,grid
+VN-VL-102,Trà Vinh,Vĩnh Long,Nam Bộ,nb,9.9347,106.3453,2,grid
+VN-CT-101,Sóc Trăng,Cần Thơ,Nam Bộ,nb,9.6025,105.9739,2,grid
+VN-CM-101,Bạc Liêu,Cà Mau,Nam Bộ,nb,9.2941,105.7278,2,grid
+VN-AG-101,Châu Đốc,An Giang,Nam Bộ,nb,10.7000,105.1167,5,grid
+VN-AG-102,Phú Quốc,An Giang,Nam Bộ,nb,10.2899,103.9840,5,grid
