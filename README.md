@@ -6,9 +6,9 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 
 | Giai đoạn | Trạng thái |
 |---|---|
-| **Tuần 1:** hạ tầng Docker, schema DB, danh sách điểm, `libs/common` | ✅ xong (cần chạy `smoke_test` trên máy) |
-| Tuần 2: backfill ERA5 1995–2024 + climatology | ⏭ tiếp theo |
-| Tuần 3: EDA + `insight_facts` | |
+| **Tuần 1:** hạ tầng Docker, schema DB, danh sách điểm, `libs/common` | ✅ xong |
+| **Tuần 2:** backfill ERA5 1995–2024 + CAMS, tính climatology | 🔄 code xong, đang tải dữ liệu (~4 ngày) |
+| Tuần 3: EDA + `insight_facts` | ⏭ tiếp theo (làm song song khi đang tải) |
 
 ## Yêu cầu
 
@@ -58,6 +58,48 @@ Khi mọi thứ ổn, `smoke_test` in ra:
 [OK] Redis PONG
 ```
 
+## Tuần 2: dữ liệu lịch sử và climatology
+
+### 1. Tải dữ liệu lịch sử
+
+```powershell
+pip install -r requirements-dev.txt                 # có thêm pandas, pyarrow, httpx
+python scripts/backfill_history.py --dry-run        # ước tính khối lượng
+python scripts/backfill_history.py                  # tải tới khi hết hạn mức trong ngày
+```
+
+| Bộ dữ liệu | Biến | Giai đoạn | Thư mục lưu |
+|---|---|---|---|
+| ERA5 (`models=era5`, ~25 km) | 7 biến thời tiết | 1995–2024 | `data/history/era5/<trạm>/<năm>.parquet` |
+| CAMS Global (~45 km) | `pm2_5`, `pm10` | 08/2022 – 12/2025 | `data/history/cams/<trạm>/<năm>.parquet` |
+
+Gói miễn phí của Open-Meteo tính **trọng số** cho mỗi lượt gọi theo công thức `số điểm × số ngày/14 × số biến/10`, với hạn mức 10.000 lượt/ngày, 5.000 lượt/giờ và 600 lượt/phút. Toàn bộ dữ liệu cần khoảng **37.000 lượt, tức khoảng 4 ngày**. Script được thiết kế để chạy dần qua nhiều ngày:
+
+- Tự giới hạn ở 9.000 lượt/ngày, 4.500 lượt/giờ và 500 lượt/phút. Lượng đã dùng được ghi vào `data/history/_usage.json`, nên các lần chạy khác nhau trong cùng ngày vẫn cộng chung hạn mức.
+- Bỏ qua file đã tải. Bạn cứ **chạy lại mỗi ngày** cho tới khi báo `Còn 0 file`. Dừng giữa chừng bằng Ctrl+C cũng không sao.
+- Thứ tự tải: CAMS trước, rồi ERA5 năm 2024 cho mọi điểm (đủ dữ liệu để replay bão Yagi), rồi trung tâm tỉnh từ năm mới về năm cũ, cuối cùng là điểm lưới.
+- Nếu cần nhanh hơn, có thể tải trước cho trung tâm tỉnh với giai đoạn ngắn hơn, ví dụ `--kinds province_center --start-year 2005`.
+
+### 2. Tính climatology
+
+```powershell
+python scripts/build_climatology.py                 # cần docker compose đang chạy để ghi DB
+python scripts/build_climatology.py --no-db         # chỉ ghi file parquet
+```
+
+Mỗi dòng của climatology ứng với một tổ hợp (trạm, biến, tháng, giờ Việt Nam), gồm các trường `mean`, `std`, `p01`, `p05`, `p50`, `p95`, `p99` và `n_samples`. Một số điểm cần lưu ý:
+
+- Có thêm biến dẫn xuất `precipitation_24h` (tổng mưa trượt 24 giờ) để khớp với ngưỡng "mưa 24h ≥ 50 mm".
+- Hướng gió không có trong climatology, vì đây là biến vòng tròn nên mean/std không có ý nghĩa.
+- Trạm có ít hơn 10 năm ERA5 sẽ bị bỏ qua (chỉnh bằng `--min-years`). Xem `data/climatology/coverage.csv` để biết trạm nào đã đủ dữ liệu.
+- Climatology của PM chỉ dựa trên khoảng 3,5 năm dữ liệu CAMS, nên độ tin cậy thấp hơn. Cột `n_samples` thể hiện điều này.
+
+Script chạy lại được bất cứ lúc nào: dữ liệu mới sẽ ghi đè lên dòng cũ trong DB (upsert).
+
+> **Lưu ý cho báo cáo:**
+> - ERA5 có độ phân giải khoảng 25 km, nên thường nóng hơn thực tế ở vùng núi (Sa Pa, Đà Lạt) và làm mượt mưa cực trị. Khi so dữ liệu live (mô hình dự báo) với climatology ERA5 sẽ có sai lệch hệ thống, cần nêu trong phần hạn chế hoặc hiệu chỉnh bias ở tuần 7.
+> - Giấy phép dữ liệu là CC BY 4.0, nên phải ghi nguồn: *Weather data by Open-Meteo.com (ERA5, Copernicus/ECMWF); air quality: CAMS.*
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |
@@ -85,10 +127,15 @@ RWAV/
 ├── libs/common/rwav_common/
 │   ├── schemas.py               # Observation, AnomalyEvent, Alert, DeadLetter
 │   ├── kafka.py                 # producer/consumer, send_model, send_to_dlq, trace_id
+│   ├── openmeteo.py             # tham số API, tính trọng số, parse response
+│   ├── ratelimit.py             # giới hạn tốc độ theo trọng số, có sổ ghi
+│   ├── climatology.py           # thống kê theo (tháng, giờ VN)
 │   ├── settings.py · logging.py · stations.py · topics.py
 ├── scripts/
 │   ├── kafka/create_topics.sh
-│   └── smoke_test.py
+│   ├── smoke_test.py
+│   ├── backfill_history.py      # tải ERA5 + CAMS, resume được
+│   └── build_climatology.py
 └── tests/unit/
 ```
 
