@@ -172,3 +172,54 @@ def national_row_to_json(r: Any) -> dict:
         v = r[k]
         out[k] = None if v is None else round(float(v), 2)
     return out
+
+
+# ------------------------------------------------------------------ Bất thường (tuần 7)
+ANOMALY_TYPES = ("spike", "drift", "level_shift", "persistent", "stuck", "unknown")
+
+
+def anomalies_sql(station: bool, metric: bool, atype: bool) -> str:
+    """Danh sách bất thường mới nhất. Tham số: $1 source, $2 hours, $3 limit, rồi tuỳ chọn station/metric/type."""
+    where = ["source = $1", "event_time > now() - make_interval(hours => $2)"]
+    i = 4
+    for flag, col in ((station, "station_id"), (metric, "metric"), (atype, "anomaly_type")):
+        if flag:
+            where.append(f"{col} = ${i}")
+            i += 1
+    return f"""SELECT anomaly_id, station_id, source, event_time, metric, value, expected, deviation, score,
+                      anomaly_type, detectors
+               FROM anomaly_events WHERE {" AND ".join(where)}
+               ORDER BY event_time DESC LIMIT $3"""
+
+
+# Ma trận trạm × giờ cho heatmap: số sự kiện và |độ lệch| lớn nhất
+SQL_ANOMALY_HEATMAP = """
+SELECT station_id, time_bucket(INTERVAL '1 hour', event_time) AS t,
+       count(*) AS n, max(abs(deviation)) AS max_dev, max(score) AS max_score
+FROM anomaly_events
+WHERE source = $1 AND event_time > now() - make_interval(hours => $2)
+GROUP BY 1, 2 ORDER BY 2
+"""
+
+SQL_ANOMALY_SUMMARY = """
+SELECT metric, anomaly_type, count(*) AS n, count(DISTINCT station_id) AS stations, max(score) AS max_score
+FROM anomaly_events
+WHERE source = $1 AND event_time > now() - make_interval(hours => $2)
+GROUP BY 1, 2 ORDER BY n DESC
+"""
+
+
+def anomaly_row_to_json(r: Any) -> dict:
+    import json as _json
+
+    det = r["detectors"]
+    if isinstance(det, str):
+        det = _json.loads(det)
+
+    def f(x):
+        return None if x is None else round(float(x), 3)
+
+    return {"anomaly_id": str(r["anomaly_id"]), "station_id": r["station_id"], "source": r["source"],
+            "event_time": _iso(r["event_time"]), "metric": r["metric"], "value": f(r["value"]),
+            "expected": f(r["expected"]), "deviation": f(r["deviation"]), "score": f(r["score"]),
+            "anomaly_type": r["anomaly_type"], "detectors": det or {}}

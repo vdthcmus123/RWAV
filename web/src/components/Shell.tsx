@@ -1,4 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, type ReactNode } from "react";
+import { api } from "../lib/api";
 import { useNow, useStations } from "../lib/hooks";
 import { ago } from "../lib/metrics";
 import { href, useRoute } from "../lib/router";
@@ -23,7 +25,7 @@ export const NAV: NavItem[] = [
   { path: "/station", label: "Địa điểm", icon: "pin", group: "Theo dõi", title: "Chi tiết địa điểm", desc: "Chuỗi thời gian so với khí hậu nền (1995–2024)" },
   { path: "/compare", label: "So sánh", icon: "compare", group: "Theo dõi", title: "So sánh địa điểm", desc: "Đặt nhiều điểm cạnh nhau trên cùng một biến" },
   { path: "/forecast", label: "Dự báo", icon: "forecast", group: "Theo dõi", title: "Dự báo 7 ngày", desc: "Thời tiết và VN_AQI dự báo theo giờ (Open-Meteo, CAMS)" },
-  { path: "/anomalies", label: "Bất thường", icon: "anomaly", group: "Thông minh", title: "Anomaly Explorer", desc: "Bất thường so với khí hậu nền theo vị trí – mùa – giờ", soon: "T7" },
+  { path: "/anomalies", label: "Bất thường", icon: "anomaly", group: "Thông minh", title: "Anomaly Explorer", desc: "Bất thường so với khí hậu nền theo vị trí – mùa – giờ (D1, D2, D3, D8)" },
   { path: "/alerts", label: "Cảnh báo", icon: "alert", group: "Thông minh", title: "Cảnh báo", desc: "Cảnh báo nguy hiểm có vòng đời Open → Escalated → Resolved", soon: "T8" },
   { path: "/analyst", label: "AI Analyst", icon: "ai", group: "Thông minh", title: "AI Analyst", desc: "Hỏi đáp tiếng Việt trên dữ liệu live, mọi con số có bằng chứng", soon: "T10" },
   { path: "/replay", label: "Replay & Giả lập", icon: "replay", group: "Thông minh", title: "Replay & Simulator", desc: "Phát lại sự kiện lịch sử và bơm bất thường có nhãn", soon: "T12" },
@@ -75,7 +77,7 @@ function StatusCard({ collapsed }: { collapsed: boolean }) {
     <div className="rounded-xl border border-white/[0.07] bg-white/[0.03] p-3">
       <p className="flex items-center gap-2 text-[12.5px] font-medium text-slate-100">{pulse}{text}</p>
       <dl className="mt-2.5 grid grid-cols-2 gap-y-1.5 text-[11.5px]">
-        <dt className="text-slate-500">Nguồn</dt><dd className="text-right text-slate-300">{source === "simulator" ? "Giả lập" : "Open-Meteo"}</dd>
+        <dt className="text-slate-500">Nguồn</dt><dd className="text-right text-slate-300">{source === "simulator" ? "Giả lập" : source === "replay" ? "Phát lại" : "Open-Meteo"}</dd>
         <dt className="text-slate-500">Điểm có số liệu</dt><dd className="text-right tabular-nums text-slate-300">{reporting}/{stations?.length ?? "–"}</dd>
         <dt className="text-slate-500">Bản tin cuối</dt><dd className="text-right text-slate-300">{lastMessageAt ? ago(new Date(lastMessageAt).toISOString(), now) : "–"}</dd>
       </dl>
@@ -88,6 +90,9 @@ function Sidebar() {
   const collapsed = useStore((s) => s.sidebarCollapsed);
   const toggle = useStore((s) => s.toggleSidebar);
   const cur = activeNav(path);
+  const source = useStore((s) => s.source);
+  const sum = useQuery({ queryKey: ["anomaly-summary", source], queryFn: () => api.anomalySummary(source, 24), refetchInterval: 60_000, retry: 0 });
+  const anomalyCount = (sum.data?.groups ?? []).reduce((a, g) => a + g.n, 0);
   const groups = ["Theo dõi", "Thông minh", "Vận hành"] as const;
   return (
     <aside className={`flex shrink-0 flex-col border-r border-white/[0.06] bg-gradient-to-b from-ink-900 to-ink-950 transition-[width] ${collapsed ? "w-[72px]" : "w-[248px]"}`}>
@@ -115,6 +120,10 @@ function Sidebar() {
                     {on && <span className="absolute inset-y-2 left-0 w-[3px] rounded-r bg-sky-400" />}
                     <Icon name={n.icon} size={20} className={on ? "text-sky-300" : "text-slate-400 group-hover:text-slate-200"} />
                     {!collapsed && <span className="flex-1 truncate">{n.label}</span>}
+                    {!collapsed && n.path === "/anomalies" && anomalyCount > 0 && (
+                      <span className="rounded-full bg-rose-500/20 px-1.5 py-px text-[10.5px] font-semibold tabular-nums text-rose-200"
+                        title="Số sự kiện bất thường trong 24 giờ qua">{anomalyCount > 99 ? "99+" : anomalyCount}</span>
+                    )}
                     {!collapsed && n.soon && (
                       <span className="rounded bg-white/[0.06] px-1.5 py-px text-[10px] text-slate-400" title={`Hoàn thiện ở tuần ${n.soon.slice(1)}`}>{n.soon}</span>
                     )}
@@ -139,6 +148,7 @@ function Sidebar() {
 const SOURCES: { key: Source; label: string; hint: string }[] = [
   { key: "open_meteo", label: "Dữ liệu thật", hint: "Open-Meteo, cập nhật 15–60 phút" },
   { key: "simulator", label: "Giả lập", hint: "Simulator, mỗi 10 giây (docker compose --profile sim up -d simulator)" },
+  { key: "replay", label: "Phát lại", hint: "Dữ liệu phát lại / bơm kịch bản thử (scripts/inject_anomalies.py)" },
 ];
 
 const clock = new Intl.DateTimeFormat("vi-VN", {

@@ -35,12 +35,15 @@ def compact(topic: str, payload: dict) -> dict:
         data["metrics"] = {k: v for k, v in (payload.get("metrics") or {}).items() if v is not None}
         if payload.get("qc_reasons"):
             data["qc_reasons"] = payload["qc_reasons"]
+    elif typ == "anomaly":
+        data = {k: payload.get(k) for k in ("anomaly_id", "station_id", "source", "event_time", "metric", "value",
+                                            "expected", "deviation", "score", "anomaly_type", "detectors")}
     else:
         data = payload
     return {"type": typ, "ts": now_iso(), "data": data}
 
 
-async def kafka_to_redis(redis, topics=("clean.observations",)) -> None:
+async def kafka_to_redis(redis, topics=("clean.observations", "anomalies")) -> None:
     from rwav_common.kafka import create_consumer
 
     while True:

@@ -105,39 +105,6 @@ export function Alerts() {
   );
 }
 
-// ------------------------------------------------------------------ Bất thường
-export function Anomalies() {
-  return (
-    <div className="grid grid-cols-1 gap-3 p-3 xl:grid-cols-2">
-      <div className="space-y-3">
-        <Soon icon="anomaly" week="Tuần 7" title="anomaly-processor đang được xây dựng">
-          Bộ lọc vùng / biến / detector / loại, heatmap trạm × thời gian và bảng chi tiết sẽ đọc từ <code className="text-slate-300">GET /api/anomalies</code>.
-          Hiện có thể xem độ lệch so với khí hậu nền ở trang <a className="text-sky-300 underline" href="#/station/VN-HN-001">Địa điểm</a> (tooltip hiện z-score).
-        </Soon>
-        <Panel title="Ba tầng bất thường">
-          <Table head={["Tầng", "Câu hỏi", "Xử lý ở"]} rows={[
-            ["1. Lỗi dữ liệu", "Dữ liệu có đáng tin không?", <code>qc-processor</code>],
-            ["2. Bất thường khí tượng", "Khác thường so với chính nơi đó, mùa đó, giờ đó?", <code>anomaly-processor</code>],
-            ["3. Nguy hiểm", "Có gây tác động, cần cảnh báo không?", <code>alert-manager</code>],
-          ]} />
-        </Panel>
-      </div>
-      <Panel title="Các detector" subtitle="D1, D2, D3, D8 làm ở tuần 7; D6 (river) ở tuần 9">
-        <Table head={["#", "Phương pháp", "Ý tưởng"]} rows={[
-          ["D1", "Ngưỡng cố định", "So với ngưỡng tuyệt đối"],
-          ["D2", "Climatology z-score", "z = (x − mean[m,h]) / std[m,h], |z| > 3"],
-          ["D3", "Percentile", "x > p99 hoặc < p01 của khí hậu nền"],
-          ["D4", "EWMA / CUSUM", "Bắt drift, level shift"],
-          ["D5", "STL residual", "Tách xu hướng + mùa, xét phần dư"],
-          ["D6", "Half-Space Trees", "ML online trên stream, đa biến"],
-          ["D7", "Isolation Forest", "ML batch, huấn luyện định kỳ"],
-          ["D8", "Persistent anomaly", "z > 2 liên tục ≥ N giờ (đợt nóng/lạnh)"],
-        ]} />
-      </Panel>
-    </div>
-  );
-}
-
 // ------------------------------------------------------------------ AI Analyst
 const QUESTIONS = ["Hôm nay nơi nào nóng bất thường nhất so với cùng kỳ?", "Chất lượng không khí Hà Nội 3 ngày qua thế nào?",
   "So sánh lượng mưa Huế và Đà Nẵng tuần này", "Có đợt rét nào đang diễn ra ở Bắc Bộ không?", "Vì sao AQI ở Biên Hòa tăng chiều nay?"];

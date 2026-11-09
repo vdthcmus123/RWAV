@@ -111,11 +111,13 @@ AnomalyType = Literal["spike", "drift", "level_shift", "persistent", "stuck", "u
 class AnomalyEvent(_Message):
     anomaly_id: UUID = Field(default_factory=uuid4)
     station_id: StationId
+    source: Source = "open_meteo"
     event_time: UtcDatetime
     metric: str
     value: float
     expected: float
-    deviation: float
+    deviation: float                       # z-score (hoặc tỉ lệ so với ngưỡng nếu chưa có khí hậu nền)
+    score: float = 0.0                     # độ mạnh tổng hợp, dùng để xếp hạng (|z| hoặc tương đương)
     detectors: dict[str, float] = Field(default_factory=dict)
     anomaly_type: AnomalyType = "unknown"
     trace_id: str | None = None

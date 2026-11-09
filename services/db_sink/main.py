@@ -1,6 +1,7 @@
 """db-sink: Kafka -> TimescaleDB.
 
-- Đọc SINK_TOPICS (mặc định clean.observations — dữ liệu đã qua qc-processor).
+- Đọc SINK_TOPICS (mặc định clean.observations — dữ liệu đã qua qc-processor — và anomalies).
+  clean.observations -> bảng observations; anomalies -> bảng anomaly_events.
 - Gom lô tối đa SINK_BATCH_MAX bản ghi hoặc SINK_BATCH_MS mili-giây.
 - Bản ghi không parse được / trạm lạ -> topic dlq kèm lý do.
 - Commit offset CHỈ SAU KHI ghi DB thành công (at-least-once). Ghi lặp không sinh trùng nhờ upsert
@@ -22,13 +23,15 @@ from pydantic import ValidationError
 
 from rwav_common.kafka import create_consumer, create_producer, send_to_dlq
 from rwav_common.logging import setup_logging
-from rwav_common.schemas import Observation, utcnow
+from rwav_common.schemas import AnomalyEvent, Observation, utcnow
 from rwav_common.settings import get_settings
 from services.db_sink.writer import ObservationWriter, merge_batch
 
 log = logging.getLogger("db-sink")
 
-TOPICS = [t.strip() for t in os.environ.get("SINK_TOPICS", "clean.observations").split(",") if t.strip()]
+TOPICS = [t.strip() for t in os.environ.get("SINK_TOPICS", "clean.observations,anomalies").split(",")
+          if t.strip()]
+ANOMALY_TOPIC = "anomalies"
 GROUP = os.environ.get("SINK_GROUP", "db-sink")
 BATCH_MAX = int(os.environ.get("SINK_BATCH_MAX") or 500)
 BATCH_MS = int(os.environ.get("SINK_BATCH_MS") or 1000)
@@ -41,6 +44,7 @@ class Stats:
     def reset(self) -> None:
         self.t0 = time.monotonic()
         self.written = 0
+        self.anomalies = 0
         self.dlq = 0
         self.latencies: list[float] = []
 
@@ -50,9 +54,11 @@ class Stats:
         lat = sorted(self.latencies)
         p50 = statistics.median(lat) if lat else None
         p95 = lat[int(0.95 * (len(lat) - 1))] if lat else None
-        log.info("60s: ghi %d dòng, dlq %d, trễ e2e p50=%s p95=%s", self.written, self.dlq,
+        log.info("60s: ghi %d dòng, %d bất thường, dlq %d, trễ e2e p50=%s p95=%s", self.written, self.anomalies,
+                 self.dlq,
                  f"{p50:.1f}s" if p50 is not None else "-", f"{p95:.1f}s" if p95 is not None else "-",
-                 extra={"written": self.written, "dlq": self.dlq, "lat_p50_s": p50, "lat_p95_s": p95})
+                 extra={"written": self.written, "anomalies": self.anomalies, "dlq": self.dlq,
+                        "lat_p50_s": p50, "lat_p95_s": p95})
         self.reset()
 
 
@@ -81,7 +87,15 @@ async def main_async() -> None:
                 stats.maybe_log()
                 continue
             good: list[Observation] = []
+            anomalies: list[AnomalyEvent] = []
             for rec in records:
+                if rec.topic == ANOMALY_TOPIC:
+                    try:
+                        anomalies.append(AnomalyEvent.model_validate_json(rec.value))
+                    except (ValidationError, ValueError) as e:
+                        await send_to_dlq(producer, rec, e, stage="db-sink:anomaly")
+                        stats.dlq += 1
+                    continue
                 try:
                     obs = Observation.model_validate_json(rec.value)
                 except (ValidationError, ValueError) as e:
@@ -97,6 +111,7 @@ async def main_async() -> None:
             for attempt in range(1, 1000):
                 try:
                     stats.written += await writer.write(rows)
+                    stats.anomalies += await writer.write_anomalies(anomalies)
                     break
                 except Exception as e:  # noqa: BLE001 — giữ offset, thử lại tới khi DB ổn
                     wait = min(30, 2 ** min(attempt, 5)) + random.random()

@@ -6,6 +6,9 @@
   GET  /api/stations/{station_id}/timeseries?metric=temperature_2m&source=open_meteo&hours=72&bucket=hour
   GET  /api/national/hourly?source=open_meteo&hours=48
   GET  /api/stations/{station_id}/forecast
+  GET  /api/anomalies?source=&hours=24&station_id=&metric=&anomaly_type=&limit=500
+  GET  /api/anomalies/heatmap?source=&hours=72
+  GET  /api/anomalies/summary?source=&hours=24
   GET  /api/system/summary
   WS   /ws/live?source=open_meteo|simulator|all
 
@@ -81,7 +84,7 @@ async def lifespan(app: FastAPI):
         await app.state.pool.close()
 
 
-app = FastAPI(title="RWAV API", version="0.7.0", lifespan=lifespan,
+app = FastAPI(title="RWAV API", version="0.8.0", lifespan=lifespan,
               description="Giám sát thời tiết & chất lượng không khí thời gian thực tại Việt Nam")
 app.add_middleware(
     CORSMiddleware,
@@ -188,6 +191,46 @@ async def station_forecast(station_id: str):
     except Exception as e:  # noqa: BLE001
         log.warning("Dự báo lỗi cho %s: %s", station_id, e)
         raise HTTPException(502, f"Không lấy được dự báo từ Open-Meteo: {e}") from e
+
+
+AnomalyType = Literal["spike", "drift", "level_shift", "persistent", "stuck", "unknown"]
+
+
+@app.get("/api/anomalies", tags=["anomalies"])
+async def anomalies(source: Source = "open_meteo", hours: int = Query(24, ge=1, le=24 * 31),
+                    station_id: str | None = None, metric: Metric | None = None,
+                    anomaly_type: AnomalyType | None = None, limit: int = Query(500, ge=1, le=5000)):
+    """Sự kiện bất thường (mới nhất trước), lọc theo trạm / biến / loại."""
+    sql = q.anomalies_sql(station_id is not None, metric is not None, anomaly_type is not None)
+    args = [source, hours, limit] + [x for x in (station_id, metric, anomaly_type) if x is not None]
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(sql, *args)
+    return {"source": source, "hours": hours, "items": [q.anomaly_row_to_json(r) for r in rows]}
+
+
+@app.get("/api/anomalies/heatmap", tags=["anomalies"])
+async def anomalies_heatmap(source: Source = "open_meteo", hours: int = Query(72, ge=1, le=24 * 31)):
+    """Ma trận trạm × giờ: số sự kiện và |độ lệch| lớn nhất (cho Anomaly Explorer)."""
+    async def load():
+        async with app.state.pool.acquire() as conn:
+            rows = await conn.fetch(q.SQL_ANOMALY_HEATMAP, source, hours)
+        return {"source": source, "hours": hours,
+                "cells": [{"station_id": r["station_id"], "t": q._iso(r["t"]), "n": r["n"],
+                           "max_dev": round(float(r["max_dev"] or 0), 2),
+                           "max_score": round(float(r["max_score"] or 0), 2)}
+                          for r in rows]}
+
+    return await cached(f"api:anomaly-heatmap:{source}:{hours}", 30, load)
+
+
+@app.get("/api/anomalies/summary", tags=["anomalies"])
+async def anomalies_summary(source: Source = "open_meteo", hours: int = Query(24, ge=1, le=24 * 31)):
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(q.SQL_ANOMALY_SUMMARY, source, hours)
+    return {"source": source, "hours": hours,
+            "groups": [{"metric": r["metric"], "anomaly_type": r["anomaly_type"], "n": r["n"],
+                        "stations": r["stations"],
+                        "max_score": round(float(r["max_score"] or 0), 2)} for r in rows]}
 
 
 @app.get("/api/system/summary", tags=["system"])

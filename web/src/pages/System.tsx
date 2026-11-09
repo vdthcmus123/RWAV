@@ -27,7 +27,8 @@ export function SystemPage() {
     { name: "simulator", desc: "giả lập → raw.*", ok: src.some((s) => s.source === "simulator" && fresh(s)) ? true : null },
     { name: "Kafka", desc: "raw · clean · dlq", ok: null },
     { name: "qc-processor", desc: "raw.* → clean.observations", ok: src.length ? true : null },
-    { name: "db-sink", desc: "clean → TimescaleDB", ok: health.data?.db ?? null },
+    { name: "anomaly-processor", desc: "clean → anomalies (D1·D2·D3·D8)", ok: null },
+    { name: "db-sink", desc: "clean + anomalies → TimescaleDB", ok: health.data?.db ?? null },
     { name: "API + Redis", desc: "REST · WebSocket", ok: health.data ? health.data.redis : false },
     { name: "Web", desc: `WebSocket ${ws === "open" ? "mở" : ws === "connecting" ? "đang kết nối" : "đóng"}`, ok: ws === "open" },
   ];

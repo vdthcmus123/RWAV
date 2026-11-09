@@ -158,7 +158,7 @@ services:
     environment:
       <<: *app-env
       SERVICE_NAME: db-sink
-      SINK_TOPICS: ${SINK_TOPICS:-clean.observations}
+      SINK_TOPICS: ${SINK_TOPICS:-clean.observations,anomalies}
 
   qc-processor:
     <<: [*restart, *app]
@@ -168,6 +168,22 @@ services:
       <<: *app-env
       SERVICE_NAME: qc-processor
       QC_OFFSET_RESET: ${QC_OFFSET_RESET:-latest}
+
+  # ================================================================ tuần 7
+  anomaly-processor:
+    <<: [*restart, *app]
+    container_name: rwav-anomaly-processor
+    command: ["python", "-m", "services.anomaly_processor"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: anomaly-processor
+      ANOMALY_OFFSET_RESET: ${ANOMALY_OFFSET_RESET:-latest}
+      ANOMALY_Z: ${ANOMALY_Z:-3}
+      ANOMALY_Z_STRONG: ${ANOMALY_Z_STRONG:-4}
+      ANOMALY_PERSIST_Z: ${ANOMALY_PERSIST_Z:-2}
+      ANOMALY_PERSIST_HOURS: ${ANOMALY_PERSIST_HOURS:-6}
+      ANOMALY_MIN_SAMPLES: ${ANOMALY_MIN_SAMPLES:-20}
+      ANOMALY_COOLDOWN_MIN: ${ANOMALY_COOLDOWN_MIN:-60}
 
   api:
     <<: [*restart, *app]

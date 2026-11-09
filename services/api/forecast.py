@@ -14,7 +14,8 @@ from rwav_common.vn_aqi import aqi_hour, level
 
 TZ = "Asia/Ho_Chi_Minh"
 HOURLY = ("temperature_2m", "apparent_temperature", "relative_humidity_2m", "precipitation",
-          "precipitation_probability", "weather_code", "wind_speed_10m", "wind_gusts_10m", "wind_direction_10m", "uv_index")
+          "precipitation_probability", "weather_code", "wind_speed_10m", "wind_gusts_10m", "wind_direction_10m",
+          "uv_index")
 DAILY = ("weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum",
          "precipitation_probability_max", "wind_gusts_10m_max", "uv_index_max")
 

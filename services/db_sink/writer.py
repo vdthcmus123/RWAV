@@ -1,4 +1,4 @@
-"""Ghi Observation vào bảng `observations` (TimescaleDB) theo lô, idempotent.
+"""Ghi Observation vào bảng `observations` và AnomalyEvent vào `anomaly_events` (TimescaleDB) theo lô, idempotent.
 
 - Gộp các bản ghi cùng khóa (station_id, event_time, source) TRONG lô trước khi ghi, vì
   `INSERT ... ON CONFLICT DO UPDATE` báo lỗi nếu một lệnh chạm cùng một dòng hai lần.
@@ -9,10 +9,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from typing import Any
 
-from rwav_common.schemas import METRIC_TO_COLUMN, Observation
+from rwav_common.schemas import METRIC_TO_COLUMN, AnomalyEvent, Observation
 
 METRIC_COLS = list(dict.fromkeys(METRIC_TO_COLUMN.values()))
 KEY_COLS = ["station_id", "event_time", "source"]
@@ -53,6 +54,27 @@ def merge_batch(observations: Iterable[Observation]) -> list[dict[str, Any]]:
     return list(rows.values())
 
 
+# Cột mới của tuần 7 (giống db/migrations/040_anomalies.sql) — chạy khi kết nối để DB cũ tự cập nhật
+ENSURE_SCHEMA = [
+    "ALTER TABLE anomaly_events ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'open_meteo'",
+    "ALTER TABLE anomaly_events ADD COLUMN IF NOT EXISTS score REAL",
+    "CREATE INDEX IF NOT EXISTS anomaly_source_time_idx ON anomaly_events (source, event_time DESC)",
+]
+
+ANOMALY_COLS = ["anomaly_id", "station_id", "source", "event_time", "metric", "value", "expected", "deviation",
+                "score", "anomaly_type", "detectors"]
+INSERT_ANOMALY_SQL = f"""
+INSERT INTO anomaly_events ({", ".join(ANOMALY_COLS)})
+VALUES ({", ".join(f"${i}" for i in range(1, len(ANOMALY_COLS) + 1))})
+ON CONFLICT (anomaly_id, event_time) DO NOTHING
+"""
+
+
+def anomaly_record(ev: AnomalyEvent) -> tuple:
+    return (ev.anomaly_id, ev.station_id, ev.source, ev.event_time, ev.metric, ev.value, ev.expected,
+            ev.deviation, ev.score, ev.anomaly_type, json.dumps(ev.detectors))
+
+
 def to_records(rows: list[dict[str, Any]]) -> list[tuple]:
     return [tuple(r[c] for c in COLUMNS) for r in rows]
 
@@ -69,6 +91,8 @@ class ObservationWriter:
         self.conn = await asyncpg.connect(self.dsn)
         rows = await self.conn.fetch("SELECT station_id FROM stations")
         self.known_stations = {r["station_id"] for r in rows}
+        for ddl in ENSURE_SCHEMA:
+            await self.conn.execute(ddl)
 
     async def close(self) -> None:
         if self.conn is not None:
@@ -87,3 +111,12 @@ class ObservationWriter:
             await self.conn.copy_records_to_table("_obs_stage", records=to_records(rows), columns=COLUMNS)
             await self.conn.execute(UPSERT_SQL)
         return len(rows)
+
+    async def write_anomalies(self, events: list[AnomalyEvent]) -> int:
+        """Ghi sự kiện bất thường; trùng anomaly_id (gửi lặp) thì bỏ qua."""
+        if not events:
+            return 0
+        if self.conn is None or self.conn.is_closed():
+            await self.connect()
+        await self.conn.executemany(INSERT_ANOMALY_SQL, [anomaly_record(e) for e in events])
+        return len(events)

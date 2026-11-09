@@ -13,7 +13,8 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 | **Tuần 5:** `qc-processor` (6 kiểm tra), DLQ, VN_AQI giờ (NowCast) | ✅ code xong |
 | **Tuần 6:** FastAPI (REST + WebSocket) + React: bản đồ realtime, panel trạm có dải khí hậu nền | ✅ code xong |
 | **Tuần 6b:** giao diện nhiều trang — Dashboard bản đồ 34 tỉnh + biểu đồ, Địa điểm, So sánh, Dự báo 7 ngày, Hệ thống (các trang tuần sau đã có khung) | ✅ code xong |
-| Tuần 7: `anomaly-processor` (D1, D2, D3, D8) + topic `anomalies` | ⏭ tiếp theo |
+| **Tuần 7:** `anomaly-processor` (D1 ngưỡng, D2 z-score, D3 percentile, D8 kéo dài) · topic `anomalies` · `anomaly_events` · Anomaly Explorer + đánh dấu trên biểu đồ | ✅ code xong |
+| Tuần 8: `alert-manager` (hazard rules, vòng đời, chống spam) + màn hình Cảnh báo | ⏭ tiếp theo |
 
 ## Yêu cầu
 
@@ -244,7 +245,7 @@ Bật thêm simulator nếu muốn thấy bản đồ cập nhật mỗi 10 giâ
 |---|---|---|
 | **Tổng quan** | `#/` | Bản đồ **chỉ lãnh thổ Việt Nam, 34 tỉnh/thành** (ranh giới sau 1/7/2025, có QĐ Hoàng Sa, Trường Sa), tô màu theo tỉnh (trung bình các điểm; AQI lấy điểm xấu nhất) hoặc theo điểm đo; nhiệt độ từ xanh lam (≤ 10 °C) tới đỏ (≥ 40 °C). Rê chuột để xem số liệu, bấm tỉnh để phóng tới tỉnh, bấm điểm để mở trang Địa điểm, Esc để về toàn quốc. Bên phải: 5 KPI, diễn biến 48 giờ toàn quốc (trục co theo dữ liệu, có chế độ kèm min–max), VN_AQI, xếp hạng 34 tỉnh — vừa một màn hình |
 | **Phân tích** | `#/analysis` | Phân bố theo vùng (mỗi chấm một điểm), tóm tắt theo 3 miền, hoa gió, nhiệt độ – độ ẩm, mưa 1 giờ |
-| **Địa điểm** | `#/station/{id}` | **Mức an toàn thời tiết** (đa giác 8 yếu tố: nhiệt độ, cảm giác nóng, độ ẩm, mưa, gió giật, VN_AQI, PM2.5, độ ổn định so với khí hậu nền; mỗi yếu tố 1–10 theo ngưỡng chính thức, `web/src/lib/safety.ts`); giá trị hiện tại 8 biến; câu tóm tắt "cao/thấp hơn trung bình cùng giờ bao nhiêu" tính từ dữ liệu; biểu đồ nhiệt độ, độ ẩm, áp suất, PM2.5 có **dải khí hậu nền p05–p95**, tooltip hiện độ lệch và z-score; mưa, gió, VN_AQI theo mức. Chọn 24 giờ – 30 ngày |
+| **Địa điểm** | `#/station/{id}` | **Mức an toàn thời tiết** (đa giác 8 yếu tố, mỗi yếu tố chấm theo **cấp của một tiêu chuẩn đã công bố**, cấp tốt nhất = 10, xấu nhất = 1, chia đều: Nóng — Heat Index NWS; Lạnh — QĐ 18/2021 (TB 24 giờ); Độ ẩm — thang điểm sương NWS; Mưa — cường độ AMS; Gió — Beaufort/QĐ 18/2021; Không khí — VN_AQI; PM2.5 — WHO AQG 2021 (TB 24 giờ); Tia UV — UV Index WHO. Nhãn tổng không tốt hơn mức của yếu tố nguy hiểm nhất. Chi tiết và nguồn: `web/src/lib/safety.ts`); giá trị hiện tại 8 biến; câu tóm tắt "cao/thấp hơn trung bình cùng giờ bao nhiêu" tính từ dữ liệu; biểu đồ nhiệt độ, độ ẩm, áp suất, PM2.5 có **dải khí hậu nền p05–p95**, tooltip hiện độ lệch và z-score; mưa, gió, VN_AQI theo mức. Chọn 24 giờ – 30 ngày |
 | **So sánh** | `#/compare?ids=…&var=…&h=…` | Tối đa 4 điểm (màu cố định theo ô), chồng đa giác mức an toàn + bảng điểm từng yếu tố và diện tích, chuỗi thời gian, chu kỳ ngày, bảng thống kê và độ lệch khí hậu. URL chia sẻ được |
 | **Dự báo** | `#/forecast?id=…` | 7 thẻ ngày (thời tiết, max/min, mưa, xác suất mưa, gió giật, UV, AQI cao nhất), biểu đồ giờ nhiệt độ/cảm nhận, mưa, xác suất mưa, VN_AQI dự báo |
 | **Hệ thống** | `#/system` | Trạng thái API/DB/Redis, sơ đồ pipeline, số bản ghi theo nguồn trong 1 giờ, luồng cập nhật realtime |
@@ -253,6 +254,40 @@ Bật thêm simulator nếu muốn thấy bản đồ cập nhật mỗi 10 giâ
 - **Ranh giới tỉnh:** `web/public/geo/vn34.json` (~400 KB) tạo bằng `scripts/build_vn_geo.py` từ dữ liệu của Nguyễn Duy Liêm (2025). Không cần bản đồ nền bên ngoài nên chạy được cả khi offline.
 - **Thang màu và định dạng:** dùng chung với notebook EDA; AQI theo bảng màu VN_AQI chính thức; 3 màu miền và 4 màu so sánh lấy từ bảng màu đã kiểm định cho nền tối. Số theo kiểu Việt Nam (`1.234,5`), giờ theo múi Asia/Ho_Chi_Minh.
 - **Lệnh kiểm tra:** `npm test` chạy unit test (màu, trạng thái realtime, tổng hợp Dashboard, thời tiết). `npm run build` kiểm tra kiểu TypeScript rồi build bản production.
+
+## Tuần 7: phát hiện bất thường
+
+```
+clean.observations ──► anomaly-processor ──► anomalies ──► db-sink ──► anomaly_events
+                          ▲ climatology (DB, làm mới mỗi giờ)   └──► api ──► WebSocket {"type": "anomaly"}
+```
+
+| Detector | Điều kiện | Áp dụng cho |
+|---|---|---|
+| D1 ngưỡng cố định | nhiệt độ ≥ 39 °C hoặc ≤ 4 °C · gió giật ≥ 62 km/h (cấp 8) · PM2.5 giờ ≥ 150 µg/m³ | không cần khí hậu nền |
+| D2 z-score | z = (x − mean[tháng, giờ VN]) / max(std, sàn), \|z\| > 3 | nhiệt độ, độ ẩm, áp suất; gió giật và PM2.5 chỉ xét phía cao |
+| D3 percentile | x > p99 hoặc x < p01 của ô khí hậu nền | như D2 |
+| D8 kéo dài | z trung bình theo giờ cùng chiều, \|z\| > 2, liên tục ≥ 6 giờ | như D2 |
+
+Phát sự kiện khi **D1 ∨ D8 ∨ (D2 ∧ D3 ở ≥ 2 bản ghi liên tiếp) ∨ \|z\| ≥ 4** (biến gần chuẩn). Loại: `spike`, `level_shift` (≥ 3 bản ghi liên tiếp), `persistent` (D8). Chống lặp: cùng điểm/biến/loại/chiều chỉ phát lại sau 60 phút hoặc khi mạnh hơn ≥ 1 đơn vị z. Biến bị QC gắn cờ (range/spike/stuck/spatial) bị bỏ qua. `anomaly_id` là UUID xác định từ (nguồn, trạm, biến, thời điểm, loại) nên gửi lặp không tạo bản ghi trùng. Ngưỡng chỉnh qua biến môi trường `ANOMALY_*` trong `docker-compose.yml`. Mô phỏng nhiễu AR(1) cho 66 điểm × 2 biến cho khoảng 20 sự kiện/ngày, chủ yếu là các đuôi 1 % của PM2.5 — sẽ hiệu chỉnh bằng ensemble ở tuần 9.
+
+**Chạy** (cần bảng `climatology` trong DB, nếu chưa có chỉ D1 hoạt động):
+```powershell
+python scripts/build_climatology.py --min-years 1      # tạm thời khi ERA5 chưa tải đủ; chạy lại không cờ khi đủ 1995–2024
+docker compose up -d --build                           # thêm service anomaly-processor; db-sink ghi thêm anomalies
+python scripts/inject_anomalies.py                     # bơm 4 kịch bản có nhãn (source = replay)
+docker compose logs anomaly-processor --tail 20
+python scripts/check_pipeline.py --hours 12            # có thêm mục climatology và bất thường
+```
+Trên web chọn nguồn **Phát lại** để xem các kịch bản vừa bơm ở trang **Bất thường** và trang **Địa điểm** (Hà Nội, Đà Nẵng, TP.HCM, Hải Phòng). Dọn: `DELETE FROM observations WHERE source='replay'; DELETE FROM anomaly_events WHERE source='replay';`
+
+| Endpoint | Mô tả |
+|---|---|
+| `GET /api/anomalies?source=&hours=24&station_id=&metric=&anomaly_type=&limit=` | Danh sách sự kiện, mới nhất trước |
+| `GET /api/anomalies/heatmap?source=&hours=72` | Ma trận điểm × giờ (số sự kiện, \|độ lệch\| lớn nhất) |
+| `GET /api/anomalies/summary?source=&hours=24` | Đếm theo biến và loại (dùng cho huy hiệu ở thanh bên) |
+
+**Giao diện:** trang **Bất thường** (lọc thời gian/biến/loại/vùng, 5 KPI, bản đồ nhiệt điểm × giờ với thang phân kỳ xanh–đỏ theo chiều lệch, số sự kiện theo biến và loại, bảng chi tiết kèm detector đã kích hoạt; sự kiện mới đến qua WebSocket được gộp ngay). Trang **Địa điểm** đánh dấu ▲/▼ trên các biểu đồ tại thời điểm bất thường. Thanh bên hiện số sự kiện 24 giờ qua. Nút nguồn có thêm **Phát lại**.
 
 ## Lệnh thường dùng
 
@@ -290,6 +325,7 @@ RWAV/
 │   ├── ingestor/                # Open-Meteo realtime -> raw.weather, raw.aqi
 │   ├── qc_processor/            # 6 kiểm tra QC + VN_AQI NowCast -> clean.observations | dlq
 │   ├── db_sink/                 # clean.observations -> observations (COPY + upsert)
+│   ├── anomaly_processor/       # D1, D2, D3, D8 -> topic anomalies (tuần 7)
 │   ├── api/                     # FastAPI: REST + WebSocket (cầu Kafka -> Redis)
 │   └── simulator/               # dữ liệu giả lập theo climatology
 ├── web/                         # React + MapLibre (npm run dev -> http://localhost:5173)

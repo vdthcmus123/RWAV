@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { MetricKey } from "./lib/metrics";
 import { applyObservation, mergeSnapshot, type LatestMap } from "./lib/state";
-import type { LatestItem, LiveMessage, Source } from "./lib/types";
+import type { AnomalyItem, LatestItem, LiveMessage, Source } from "./lib/types";
 
 export type WsStatus = "connecting" | "open" | "closed";
 export type MapMode = "province" | "station";
@@ -23,6 +23,8 @@ interface State {
   lastMessageAt: number | null;
   messages: number;
   recent: RecentUpdate[];
+  /** bất thường nhận qua WebSocket từ khi mở trang (mới nhất trước) */
+  liveAnomalies: AnomalyItem[];
   sidebarCollapsed: boolean;
   setSource: (s: Source) => void;
   setMetric: (m: MetricKey) => void;
@@ -46,14 +48,21 @@ export const useStore = create<State>((set) => ({
   lastMessageAt: null,
   messages: 0,
   recent: [],
+  liveAnomalies: [],
   sidebarCollapsed: false,
-  setSource: (source) => set({ source, latest: {}, messages: 0, recent: [] }),
+  setSource: (source) => set({ source, latest: {}, messages: 0, recent: [], liveAnomalies: [] }),
   setMetric: (metric) => set({ metric }),
   setMapMode: (mapMode) => set({ mapMode }),
   setProvince: (province) => set({ province }),
   loadSnapshot: (items) => set((s) => ({ latest: mergeSnapshot(s.latest, items) })),
   receive: (msg) =>
     set((s) => {
+      if (msg.type === "anomaly") {
+        const a = msg.data as unknown as AnomalyItem;
+        if (a.source && a.source !== s.source) return {};
+        if (s.liveAnomalies.some((x) => x.anomaly_id === a.anomaly_id)) return {};
+        return { liveAnomalies: [a, ...s.liveAnomalies].slice(0, 200), lastMessageAt: Date.now() };
+      }
       if (msg.type !== "observation") return { lastMessageAt: Date.now() };
       if (msg.data.source && msg.data.source !== s.source) return {};
       const latest = applyObservation(s.latest, msg);

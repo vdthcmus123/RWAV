@@ -1,6 +1,6 @@
 import type { FeatureCollection, MultiLineString, MultiPolygon } from "geojson";
 import type {
-  ForecastResponse, HealthResponse, LatestResponse, NationalResponse, SeriesResponse, Station, SummaryResponse,
+  AnomalyHeatmap, AnomalyList, AnomalySummary, ForecastResponse, HealthResponse, LatestResponse, NationalResponse, SeriesResponse, Station, SummaryResponse,
 } from "./types";
 
 async function getJSON<T>(url: string): Promise<T> {
@@ -27,6 +27,13 @@ export const api = {
   national: (source: string, hours = 48) => getJSON<NationalResponse>(`/api/national/hourly?source=${source}&hours=${hours}`),
   forecast: (stationId: string) => getJSON<ForecastResponse>(`/api/stations/${stationId}/forecast`),
   summary: () => getJSON<SummaryResponse>("/api/system/summary"),
+  anomalies: (source: string, hours = 24, f: { station_id?: string; metric?: string; anomaly_type?: string; limit?: number } = {}) => {
+    const p = new URLSearchParams({ source, hours: String(hours), limit: String(f.limit ?? 1000) });
+    for (const k of ["station_id", "metric", "anomaly_type"] as const) if (f[k]) p.set(k, f[k]!);
+    return getJSON<AnomalyList>(`/api/anomalies?${p.toString()}`);
+  },
+  anomalyHeatmap: (source: string, hours = 72) => getJSON<AnomalyHeatmap>(`/api/anomalies/heatmap?source=${source}&hours=${hours}`),
+  anomalySummary: (source: string, hours = 24) => getJSON<AnomalySummary>(`/api/anomalies/summary?source=${source}&hours=${hours}`),
   health: () => getJSON<HealthResponse>("/api/health"),
   geo: () => getJSON<VnGeo>("/geo/vn34.json"),
 };

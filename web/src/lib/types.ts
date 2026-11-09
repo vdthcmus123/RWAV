@@ -133,4 +133,38 @@ export interface LiveMessage {
   };
 }
 
-export type Source = "open_meteo" | "simulator";
+export type Source = "open_meteo" | "simulator" | "replay";
+
+export type AnomalyType = "spike" | "drift" | "level_shift" | "persistent" | "stuck" | "unknown";
+
+export interface AnomalyItem {
+  anomaly_id: string;
+  station_id: string;
+  source: string;
+  event_time: string;
+  metric: string;
+  value: number;
+  expected: number;
+  deviation: number;
+  score: number | null;
+  anomaly_type: AnomalyType;
+  detectors: Record<string, number>;
+}
+
+export interface AnomalyList {
+  source: string;
+  hours: number;
+  items: AnomalyItem[];
+}
+
+export interface AnomalyHeatmap {
+  source: string;
+  hours: number;
+  cells: { station_id: string; t: string; n: number; max_dev: number; max_score: number }[];
+}
+
+export interface AnomalySummary {
+  source: string;
+  hours: number;
+  groups: { metric: string; anomaly_type: AnomalyType; n: number; stations: number; max_score: number }[];
+}

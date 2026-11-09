@@ -76,3 +76,37 @@ def test_compact_observation_message():
     assert m["type"] == "observation" and m["ts"].endswith("Z")
     assert m["data"]["metrics"] == {"temperature_2m": 20.0}
     assert m["data"]["qc_reasons"] == ["spike:temperature_2m"] and "lat" not in m["data"]
+
+
+# ------------------------------------------------------------------ tuần 7: bất thường
+def test_anomalies_sql_params_numbering():
+    sql = q.anomalies_sql(True, False, True)
+    assert "station_id = $4" in sql and "anomaly_type = $5" in sql and "metric =" not in sql
+    assert "LIMIT $3" in sql
+    assert "$4" not in q.anomalies_sql(False, False, False)
+
+
+def test_anomaly_row_to_json_parses_detectors():
+    import uuid
+
+    row = {"anomaly_id": uuid.uuid4(), "station_id": "VN-HN-001", "source": "simulator",
+           "event_time": datetime(2026, 11, 10, 1, 0, tzinfo=UTC), "metric": "temperature_2m", "value": 38.5,
+           "expected": 32.0, "deviation": 4.333333, "score": 4.333333, "anomaly_type": "spike",
+           "detectors": '{"d2_z": 4.333}'}
+    out = q.anomaly_row_to_json(row)
+    assert out["detectors"] == {"d2_z": 4.333} and out["deviation"] == 4.333
+    assert out["event_time"] == "2026-11-10T01:00:00Z"
+
+
+def test_compact_anomaly_message():
+    msg = compact("anomalies", {"anomaly_id": "x", "station_id": "VN-HN-001", "source": "simulator", "metric": "pm2_5",
+                                "value": 160, "trace_id": "t"})
+    assert msg["type"] == "anomaly" and msg["data"]["source"] == "simulator" and "trace_id" not in msg["data"]
+
+
+def test_api_anomaly_type_literal_matches_schema():
+    from typing import get_args
+
+    from rwav_common.schemas import AnomalyType
+
+    assert set(literal_values("AnomalyType")) == set(get_args(AnomalyType))

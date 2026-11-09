@@ -5,7 +5,8 @@ import { useMemo } from "react";
 import { api } from "../lib/api";
 import { axisBase, fmtFull, INK, legendBase, num, timeAxisLabel, tipRow, tooltipBase } from "../lib/chart";
 import { AQI_LEVELS, aqiLevel, fmtNumber } from "../lib/metrics";
-import type { SeriesPoint } from "../lib/types";
+import type { AnomalyItem, SeriesPoint } from "../lib/types";
+import { DOWN, TYPE_LABEL, UP } from "../lib/anomaly";
 import { EChart } from "./EChart";
 import { Empty, ErrorBox, Skeleton } from "./ui";
 
@@ -27,9 +28,9 @@ export function useSeries(stationId: string, source: string, hours: number, metr
   });
 }
 
-export function SeriesChart({ stationId, source, hours, series, unit, decimals = 1, baseline = false, aqiBands = false, height = "100%" }: {
+export function SeriesChart({ stationId, source, hours, series, unit, decimals = 1, baseline = false, aqiBands = false, height = "100%", anomalies = [] }: {
   stationId: string; source: string; hours: number; series: SeriesSpec[]; unit: string; decimals?: number;
-  baseline?: boolean; aqiBands?: boolean; height?: string;
+  baseline?: boolean; aqiBands?: boolean; height?: string; anomalies?: AnomalyItem[];
 }) {
   const qs = useSeries(stationId, source, hours, series.map((s) => s.metric));
   const loading = qs.some((q) => q.isLoading);
@@ -65,7 +66,17 @@ export function SeriesChart({ stationId, source, hours, series, unit, decimals =
           lineStyle: { color: s.color, width: 2, type: s.dashed ? "dashed" : "solid" }, itemStyle: { color: s.color } });
       }
     });
-    const legendNames = [...(hasBase ? ["Khoảng p05–p95 khí hậu", "TB khí hậu cùng giờ"] : []), ...(series.length > 1 || hasBase ? series.map((s) => s.label) : [])];
+    const anoms = anomalies.filter((a) => series.some((s) => s.metric === a.metric));
+    if (anoms.length) {
+      out.push({
+        name: "Bất thường", type: "scatter", symbol: "triangle", symbolSize: 11, z: 5,
+        data: anoms.map((a) => ({ value: [new Date(a.event_time).getTime(), a.value], symbolRotate: a.deviation >= 0 ? 0 : 180,
+          itemStyle: { color: a.deviation >= 0 ? UP : DOWN, borderColor: "#0f1623", borderWidth: 1.5 }, a })),
+        itemStyle: { color: UP },
+      });
+    }
+    const legendNames = [...(hasBase ? ["Khoảng p05–p95 khí hậu", "TB khí hậu cùng giờ"] : []), ...(series.length > 1 || hasBase ? series.map((s) => s.label) : []),
+      ...(anoms.length ? ["Bất thường"] : [])];
     return {
       grid: { left: 46, right: aqiBands ? 74 : 14, top: legendNames.length ? 30 : 12, bottom: 24 },
       legend: legendNames.length ? { ...legendBase, top: 0, right: 0, data: legendNames } : undefined,
@@ -89,6 +100,10 @@ export function SeriesChart({ stationId, source, hours, series, unit, decimals =
               rows.push(`<div style="color:${INK.muted};margin-top:2px">Lệch ${dv >= 0 ? "+" : ""}${fmtNumber(dv, decimals)} ${unit}${b.std ? ` (z = ${fmtNumber(dv / b.std, 1)})` : ""}</div>`);
             }
           }
+          for (const p of ps as { seriesName: string; data: { a?: AnomalyItem } }[]) {
+            const an = p.seriesName === "Bất thường" ? p.data?.a : undefined;
+            if (an) rows.push(`<div style="margin-top:4px;color:${an.deviation >= 0 ? UP : DOWN}">▲ Bất thường · ${TYPE_LABEL[an.anomaly_type]} · z = ${fmtNumber(an.deviation, 2)}</div>`);
+          }
           return `<div style="margin-bottom:4px;color:${INK.secondary}">${fmtFull(arr[0].axisValue)}</div>${rows.join("")}`;
         },
       },
@@ -106,7 +121,7 @@ export function SeriesChart({ stationId, source, hours, series, unit, decimals =
           data: AQI_LEVELS.slice(0, 4).map((l) => ({ yAxis: l.max, name: l.label })) },
       }] : out,
     };
-  }, [key, series, unit, decimals, baseline, aqiBands]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, series, unit, decimals, baseline, aqiBands, anomalies]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (err) return <ErrorBox error={err} />;
   if (loading) return <Skeleton className="h-full" />;

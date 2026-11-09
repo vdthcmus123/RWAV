@@ -5,6 +5,7 @@ In ra theo từng nguồn (open_meteo, simulator, ...):
   - mốc event_time mới nhất, độ trễ ingest trung bình (ingest_time − event_time)
   - mức đầy đủ của từng biến (tỉ lệ không NULL), phân bố cờ QC và lý do suspect phổ biến
 và vài dòng từ continuous aggregate obs_hourly để chắc tổng hợp theo giờ hoạt động.
+Tuần 7: thêm thống kê bảng anomaly_events (theo nguồn, biến, loại) và số ô climatology đang có.
 
   python scripts/check_pipeline.py            # 3 giờ gần nhất
   python scripts/check_pipeline.py --hours 24
@@ -81,6 +82,17 @@ async def main(hours: int) -> int:
             for h in hourly:
                 print(f"   {h['bucket']:%d/%m %H:%M} UTC  T={h['t']}°C  mưa={h['mua']} mm  "
                       f"PM2.5={h['pm25']}  n={h['n_obs']}")
+        n_clim = await conn.fetchval("SELECT count(*) FROM climatology")
+        print(f"\nclimatology: {n_clim:,} ô (trạm × biến × tháng × giờ)"
+              + ("  ⚠ trống -> anomaly-processor chỉ chạy D1; chạy scripts/build_climatology.py" if not n_clim else ""))
+        an = await conn.fetch(
+            """SELECT source, metric, anomaly_type, count(*) AS n, round(max(abs(deviation))::numeric, 2) AS max_dev
+               FROM anomaly_events WHERE event_time > now() - make_interval(hours => $1)
+               GROUP BY 1, 2, 3 ORDER BY 1, 4 DESC""", hours)
+        print(f"bất thường ({hours} giờ qua): " + ("chưa có" if not an else ""))
+        for a in an:
+            print(f"   {a['source']:<10} {a['metric']:<22} {a['anomaly_type']:<12} {a['n']:>4} sự kiện · "
+                  f"|độ lệch| max {a['max_dev']}")
         ok = any(r["stations"] == n_st for r in rows)
         print("\n✔ Pipeline có dữ liệu cho đủ trạm." if ok else "\n⚠ Chưa nguồn nào đủ trạm (có thể vừa khởi động).")
         return 0

@@ -1,4 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { api } from "../lib/api";
 import { Icon } from "../components/Icons";
 import { MiniMap } from "../components/MiniMap";
 import { SafetyRadar, useSafetyExtras } from "../components/SafetyRadar";
@@ -41,6 +43,14 @@ function StationView({ st }: { st: Station }) {
   const [range, setRange] = useState<RangeKey>("72");
   const hours = Number(range);
   const now = useNow(5000);
+  const anq = useQuery({ queryKey: ["anomalies", source, "station", st.station_id, hours],
+    queryFn: () => api.anomalies(source, hours, { station_id: st.station_id, limit: 2000 }), refetchInterval: 60_000 });
+  const liveAn = useStore((s) => s.liveAnomalies);
+  const anomalies = useMemo(() => {
+    const items = anq.data?.items ?? [];
+    const seen = new Set(items.map((a) => a.anomaly_id));
+    return [...liveAn.filter((a) => a.station_id === st.station_id && !seen.has(a.anomaly_id)), ...items];
+  }, [anq.data, liveAn, st.station_id]);
   const m = item?.metrics ?? {};
 
   return (
@@ -97,31 +107,31 @@ function StationView({ st }: { st: Station }) {
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <Panel className="h-[330px] lg:col-span-2" title="Nhiệt độ so với khí hậu nền"
           subtitle="°C · khí hậu nền: trung bình và khoảng p05–p95 của cùng tháng, cùng giờ (ERA5 1995–2024) tại điểm này">
-          <SeriesChart stationId={st.station_id} source={source} hours={hours} baseline unit="°C"
+          <SeriesChart stationId={st.station_id} source={source} hours={hours} anomalies={anomalies} baseline unit="°C"
             series={[{ metric: "temperature_2m", label: "Nhiệt độ", color: "#eb6834" }]} />
         </Panel>
         <Panel className="h-[280px]" title="Lượng mưa theo giờ" subtitle="Tổng mưa mỗi giờ (mm)">
-          <SeriesChart stationId={st.station_id} source={source} hours={hours} unit="mm"
+          <SeriesChart stationId={st.station_id} source={source} hours={hours} anomalies={anomalies} unit="mm"
             series={[{ metric: "precipitation", label: "Mưa", color: "#3987e5", type: "bar" }]} />
         </Panel>
         <Panel className="h-[280px]" title="Độ ẩm tương đối" subtitle="% · so với khí hậu nền cùng giờ">
-          <SeriesChart stationId={st.station_id} source={source} hours={hours} baseline unit="%" decimals={0}
+          <SeriesChart stationId={st.station_id} source={source} hours={hours} anomalies={anomalies} baseline unit="%" decimals={0}
             series={[{ metric: "relative_humidity_2m", label: "Độ ẩm", color: "#199e70" }]} />
         </Panel>
         <Panel className="h-[280px]" title="Gió" subtitle="km/h · tốc độ trung bình và gió giật lớn nhất mỗi giờ">
-          <SeriesChart stationId={st.station_id} source={source} hours={hours} unit="km/h" decimals={0}
+          <SeriesChart stationId={st.station_id} source={source} hours={hours} anomalies={anomalies} unit="km/h" decimals={0}
             series={[{ metric: "wind_speed_10m", label: "Tốc độ gió", color: "#9085e9" }, { metric: "wind_gusts_10m", label: "Gió giật", color: "#d4cff6", dashed: true }]} />
         </Panel>
         <Panel className="h-[280px]" title="Áp suất bề mặt" subtitle="hPa · tại độ cao của điểm (không quy về mực nước biển)">
-          <SeriesChart stationId={st.station_id} source={source} hours={hours} baseline unit="hPa" decimals={0}
+          <SeriesChart stationId={st.station_id} source={source} hours={hours} anomalies={anomalies} baseline unit="hPa" decimals={0}
             series={[{ metric: "surface_pressure", label: "Áp suất", color: "#3987e5" }]} />
         </Panel>
         <Panel className="h-[280px]" title="Bụi mịn PM2.5" subtitle="Trung bình giờ (µg/m³) so với khí hậu nền CAMS cùng giờ">
-          <SeriesChart stationId={st.station_id} source={source} hours={hours} baseline unit="µg/m³" decimals={0}
+          <SeriesChart stationId={st.station_id} source={source} hours={hours} anomalies={anomalies} baseline unit="µg/m³" decimals={0}
             series={[{ metric: "pm2_5", label: "PM2.5", color: "#d95926" }]} />
         </Panel>
         <Panel className="h-[280px]" title="VN_AQI theo giờ" subtitle="Màu theo mức VN_AQI (QĐ 1459/QĐ-TCMT) · đường chấm: ranh giới mức">
-          <SeriesChart stationId={st.station_id} source={source} hours={hours} unit="" decimals={0} aqiBands
+          <SeriesChart stationId={st.station_id} source={source} hours={hours} anomalies={anomalies} unit="" decimals={0} aqiBands
             series={[{ metric: "aqi", label: "AQI", color: "#c98500" }]} />
         </Panel>
       </div>
