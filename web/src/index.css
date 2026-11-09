@@ -4,6 +4,7 @@
 @theme {
   --color-ink-950: #0b0f17;
   --color-ink-900: #111827;
+  --color-panel: #0f1623;
   --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
@@ -38,6 +39,32 @@ body {
   width: 10px;
   height: 10px;
   border-radius: 9999px;
+}
+
+/* Thanh cuộn tối */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.12) transparent;
+}
+select option,
+select optgroup {
+  background: #111827;
+  color: #e2e8f0;
+}
+
+/* Nhãn tỉnh: chỉ hiện khi phóng to (lớp .labels-on do bản đồ bật theo mức zoom) */
+.prov-label {
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-shadow: 0 0 3px #060a12, 0 0 6px #060a12, 0 1px 2px #000;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.labels-on .prov-label {
+  opacity: 0.92;
 }
 
 /* Nhãn quần đảo */

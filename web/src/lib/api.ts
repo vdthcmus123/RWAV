@@ -1,8 +1,19 @@
-import type { LatestResponse, SeriesResponse, Station } from "./types";
+import type { FeatureCollection, MultiLineString, MultiPolygon } from "geojson";
+import type {
+  ForecastResponse, HealthResponse, LatestResponse, NationalResponse, SeriesResponse, Station, SummaryResponse,
+} from "./types";
 
 async function getJSON<T>(url: string): Promise<T> {
   const r = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!r.ok) throw new Error(`${r.status} ${r.statusText} — ${url}`);
+  if (!r.ok) {
+    let detail = "";
+    try {
+      detail = ((await r.json()) as { detail?: string }).detail ?? "";
+    } catch {
+      /* body không phải JSON */
+    }
+    throw new Error(detail || `${r.status} ${r.statusText}`);
+  }
   return (await r.json()) as T;
 }
 
@@ -13,4 +24,26 @@ export const api = {
     getJSON<SeriesResponse>(
       `/api/stations/${stationId}/timeseries?metric=${metric}&source=${source}&hours=${hours}&bucket=${bucket}`,
     ),
+  national: (source: string, hours = 48) => getJSON<NationalResponse>(`/api/national/hourly?source=${source}&hours=${hours}`),
+  forecast: (stationId: string) => getJSON<ForecastResponse>(`/api/stations/${stationId}/forecast`),
+  summary: () => getJSON<SummaryResponse>("/api/system/summary"),
+  health: () => getJSON<HealthResponse>("/api/health"),
+  geo: () => getJSON<VnGeo>("/geo/vn34.json"),
 };
+
+// ---- Ranh giới 34 tỉnh/thành (từ 7/2025), đã đơn giản hoá: scripts/build_vn_geo.py
+export interface ProvinceProps {
+  name: string;
+  code: string;
+  kind: string;
+  merged: string;
+  area_km2: number;
+  population: number;
+  lx: number;
+  ly: number;
+}
+export interface VnGeo {
+  provinces: FeatureCollection<MultiPolygon, ProvinceProps>;
+  borders: FeatureCollection<MultiLineString>;
+  outline: FeatureCollection<MultiLineString>;
+}

@@ -1,57 +1,63 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { Header } from "./components/Header";
-import { MapView } from "./components/MapView";
-import { KpiBar, Legend } from "./components/Overlay";
-import { StationPanel } from "./components/StationPanel";
+import { Shell } from "./components/Shell";
 import { api } from "./lib/api";
+import { useStations } from "./lib/hooks";
+import { useRoute } from "./lib/router";
 import { useLive } from "./lib/useLive";
+import { Compare } from "./pages/Compare";
+import { Dashboard } from "./pages/Dashboard";
+import { Forecast } from "./pages/Forecast";
+import { Alerts, Analyst, Anomalies, Replay } from "./pages/Placeholders";
+import { StationPage } from "./pages/StationPage";
+import { SystemPage } from "./pages/System";
 import { useStore } from "./store";
 
-export default function App() {
+/** Giữ bảng số liệu mới nhất (REST snapshot + WebSocket) cho mọi trang. */
+function useLatestSync() {
   const source = useStore((s) => s.source);
-  const selected = useStore((s) => s.selected);
   const loadSnapshot = useStore((s) => s.loadSnapshot);
-
-  const stations = useQuery({ queryKey: ["stations"], queryFn: api.stations, staleTime: Infinity });
-  // snapshot REST lúc đầu + làm mới định kỳ (bổ sung mưa 1 giờ, phòng khi rớt WebSocket)
   const latest = useQuery({ queryKey: ["latest", source], queryFn: () => api.latest(source), refetchInterval: 60_000 });
   useEffect(() => {
     if (latest.data && latest.data.source === source) loadSnapshot(latest.data.items);
   }, [latest.data, source, loadSnapshot]);
   useLive(source);
+}
 
-  const station = stations.data?.find((s) => s.station_id === selected) ?? null;
+export default function App() {
+  useLatestSync();
+  const stations = useStations();
+  const { parts } = useRoute();
+  const page = parts[0] ?? "";
 
-  return (
-    <div className="flex h-dvh flex-col bg-ink-950 text-slate-100">
-      <Header />
-      <main className="relative flex-1 overflow-hidden">
-        {stations.data && <MapView stations={stations.data} />}
-        {stations.isError && (
-          <div className="absolute inset-0 grid place-items-center p-6 text-center">
-            <div>
-              <p className="text-lg font-medium text-rose-300">Không kết nối được API</p>
-              <p className="mt-1 text-sm text-slate-400">
-                Kiểm tra <code className="rounded bg-white/10 px-1">docker compose ps</code> (service <b>api</b>, cổng 8000).
-              </p>
-            </div>
+  if (stations.isError) {
+    return (
+      <Shell>
+        <div className="grid h-full place-items-center p-6 text-center">
+          <div>
+            <p className="text-lg font-medium text-rose-300">Không kết nối được API</p>
+            <p className="mt-1 text-sm text-slate-400">
+              Kiểm tra <code className="rounded bg-white/10 px-1">docker compose ps</code> (service <b>api</b> phải “healthy”)
+              và biến <code className="rounded bg-white/10 px-1">RWAV_API</code> trong <code className="rounded bg-white/10 px-1">web/.env.local</code>.
+            </p>
           </div>
-        )}
-        {stations.isLoading && <div className="absolute inset-0 animate-pulse bg-white/[0.02]" />}
+        </div>
+      </Shell>
+    );
+  }
 
-        <div className="pointer-events-none absolute left-3 top-3 z-10">
-          {stations.data && <KpiBar stations={stations.data} />}
-        </div>
-        <div className="pointer-events-none absolute bottom-6 left-3 z-10">
-          <Legend />
-        </div>
-        {station && (
-          <div className="pointer-events-none absolute inset-y-0 right-0 z-20 flex">
-            <StationPanel station={station} />
-          </div>
-        )}
-      </main>
-    </div>
-  );
+  const view = (() => {
+    switch (page) {
+      case "station": return <StationPage />;
+      case "compare": return <Compare />;
+      case "forecast": return <Forecast />;
+      case "anomalies": return <Anomalies />;
+      case "alerts": return <Alerts />;
+      case "analyst": return <Analyst />;
+      case "replay": return <Replay />;
+      case "system": return <SystemPage />;
+      default: return <Dashboard />;
+    }
+  })();
+  return <Shell>{view}</Shell>;
 }

@@ -4,6 +4,8 @@
   GET  /api/stations
   GET  /api/observations/latest?source=open_meteo&max_age_hours=6
   GET  /api/stations/{station_id}/timeseries?metric=temperature_2m&source=open_meteo&hours=72&bucket=hour
+  GET  /api/national/hourly?source=open_meteo&hours=48
+  GET  /api/stations/{station_id}/forecast
   GET  /api/system/summary
   WS   /ws/live?source=open_meteo|simulator|all
 
@@ -26,6 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from rwav_common.logging import setup_logging
 from rwav_common.settings import get_settings
+from services.api import forecast as fc
 from services.api import queries as q
 from services.api.live import LiveHub, kafka_to_redis, now_iso
 
@@ -56,6 +59,9 @@ async def lifespan(app: FastAPI):
     s = get_settings()
     app.state.pool = await _connect_pool(s.database_url)
     app.state.redis = Redis.from_url(s.redis_url, decode_responses=False)
+    import httpx
+
+    app.state.http = httpx.AsyncClient(timeout=20, headers={"User-Agent": "rwav-api/0.7"})
     app.state.hub = LiveHub(app.state.redis)
     await app.state.hub.start()
     bridge = None
@@ -70,11 +76,12 @@ async def lifespan(app: FastAPI):
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await bridge
         await app.state.hub.stop()
+        await app.state.http.aclose()
         await app.state.redis.aclose()
         await app.state.pool.close()
 
 
-app = FastAPI(title="RWAV API", version="0.6.0", lifespan=lifespan,
+app = FastAPI(title="RWAV API", version="0.7.0", lifespan=lifespan,
               description="Giám sát thời tiết & chất lượng không khí thời gian thực tại Việt Nam")
 app.add_middleware(
     CORSMiddleware,
@@ -151,6 +158,36 @@ async def timeseries(station_id: str,
         rows = await conn.fetch(sql, station_id, metric, source, frm, to)
     return {"station_id": station_id, "metric": metric, "source": source, "bucket": bucket,
             "baseline": has_base, "points": [q.point_to_json(r) for r in rows]}
+
+
+@app.get("/api/national/hourly", tags=["observations"])
+async def national_hourly(source: Source = "open_meteo", hours: int = Query(48, ge=1, le=24 * 14)):
+    """Diễn biến toàn quốc theo giờ (trung bình / min / max qua mọi điểm) cho Dashboard."""
+    async def load():
+        async with app.state.pool.acquire() as conn:
+            rows = await conn.fetch(q.SQL_NATIONAL_HOURLY, source, hours)
+        return {"source": source, "hours": hours, "points": [q.national_row_to_json(r) for r in rows]}
+
+    return await cached(f"api:national:{source}:{hours}", 120, load)
+
+
+@app.get("/api/stations/{station_id}/forecast", tags=["forecast"])
+async def station_forecast(station_id: str):
+    """Dự báo 7 ngày (Open-Meteo) + AQI 5 ngày (CAMS -> VN_AQI) cho một điểm; cache 30 phút."""
+    async with app.state.pool.acquire() as conn:
+        st = await conn.fetchrow("SELECT station_id, name, lat, lon FROM stations WHERE station_id = $1", station_id)
+    if st is None:
+        raise HTTPException(404, f"Không có trạm {station_id}")
+
+    async def load():
+        data = await fc.fetch_forecast(app.state.http, float(st["lat"]), float(st["lon"]))
+        return {"station_id": station_id, "name": st["name"], "generated_at": now_iso(), **data}
+
+    try:
+        return await cached(f"api:forecast:{station_id}", 1800, load)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Dự báo lỗi cho %s: %s", station_id, e)
+        raise HTTPException(502, f"Không lấy được dự báo từ Open-Meteo: {e}") from e
 
 
 @app.get("/api/system/summary", tags=["system"])

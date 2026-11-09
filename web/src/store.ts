@@ -4,41 +4,68 @@ import { applyObservation, mergeSnapshot, type LatestMap } from "./lib/state";
 import type { LatestItem, LiveMessage, Source } from "./lib/types";
 
 export type WsStatus = "connecting" | "open" | "closed";
+export type MapMode = "province" | "station";
+
+export interface RecentUpdate {
+  station_id: string;
+  at: number;
+  kind: "weather" | "air";
+  qc_flag: string | null;
+}
 
 interface State {
   source: Source;
   metric: MetricKey;
-  selected: string | null;
+  mapMode: MapMode;
+  province: string | null;
   latest: LatestMap;
   ws: WsStatus;
   lastMessageAt: number | null;
   messages: number;
+  recent: RecentUpdate[];
+  sidebarCollapsed: boolean;
   setSource: (s: Source) => void;
   setMetric: (m: MetricKey) => void;
-  select: (id: string | null) => void;
+  setMapMode: (m: MapMode) => void;
+  setProvince: (p: string | null) => void;
   loadSnapshot: (items: LatestItem[]) => void;
   receive: (msg: LiveMessage) => void;
   setWs: (s: WsStatus) => void;
+  toggleSidebar: () => void;
 }
+
+const RECENT_MAX = 30;
 
 export const useStore = create<State>((set) => ({
   source: "open_meteo",
   metric: "temperature_2m",
-  selected: null,
+  mapMode: "province",
+  province: null,
   latest: {},
   ws: "connecting",
   lastMessageAt: null,
   messages: 0,
-  setSource: (source) => set({ source, latest: {}, messages: 0 }),
+  recent: [],
+  sidebarCollapsed: false,
+  setSource: (source) => set({ source, latest: {}, messages: 0, recent: [] }),
   setMetric: (metric) => set({ metric }),
-  select: (selected) => set({ selected }),
+  setMapMode: (mapMode) => set({ mapMode }),
+  setProvince: (province) => set({ province }),
   loadSnapshot: (items) => set((s) => ({ latest: mergeSnapshot(s.latest, items) })),
   receive: (msg) =>
     set((s) => {
       if (msg.type !== "observation") return { lastMessageAt: Date.now() };
       if (msg.data.source && msg.data.source !== s.source) return {};
       const latest = applyObservation(s.latest, msg);
-      return { latest, lastMessageAt: Date.now(), messages: s.messages + 1 };
+      if (latest === s.latest) return { lastMessageAt: Date.now() };
+      const keys = Object.keys(msg.data.metrics ?? {});
+      const kind = keys.length && keys.every((k) => ["pm2_5", "pm10", "aqi"].includes(k)) ? "air" : "weather";
+      const recent = [
+        { station_id: msg.data.station_id!, at: Date.now(), kind, qc_flag: msg.data.qc_flag ?? null } as RecentUpdate,
+        ...s.recent,
+      ].slice(0, RECENT_MAX);
+      return { latest, recent, lastMessageAt: Date.now(), messages: s.messages + 1 };
     }),
   setWs: (ws) => set({ ws }),
+  toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
 }));

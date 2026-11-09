@@ -95,18 +95,28 @@ export function aqiLevel(v: number) {
   return AQI_LEVELS.find((l) => v <= l.max) ?? AQI_LEVELS[AQI_LEVELS.length - 1];
 }
 
-/** Biểu thức màu cho MapLibre (thuộc tính `v` của feature). */
-export function colorExpression(metric: MetricKey): unknown[] {
+/** Thang màu dạng biểu thức MapLibre trên một đầu vào bất kỳ (["get","v"] hoặc ["feature-state","v"]). */
+export function rampExpression(metric: MetricKey, input: unknown[]): unknown[] {
   const meta = METRICS[metric];
-  const missing = ["!", ["has", "v"]];
   if (meta.kind === "categorical") {
-    const step: unknown[] = ["step", ["get", "v"], AQI_LEVELS[0].color];
+    const step: unknown[] = ["step", input, AQI_LEVELS[0].color];
     for (const l of AQI_LEVELS.slice(1)) step.push(l.min - 0.5, l.color);
-    return ["case", missing, "#6b7280", step];
+    return step;
   }
-  const interp: unknown[] = ["interpolate", ["linear"], ["get", "v"]];
+  const interp: unknown[] = ["interpolate", ["linear"], input];
   for (const [x, c] of meta.stops) interp.push(x, c);
-  return ["case", missing, "#6b7280", interp];
+  return interp;
+}
+
+/** Biểu thức màu cho MapLibre (thuộc tính `v` của feature), xám khi thiếu số liệu. */
+export function colorExpression(metric: MetricKey): unknown[] {
+  return ["case", ["!", ["has", "v"]], "#6b7280", rampExpression(metric, ["get", "v"])];
+}
+
+/** Như trên nhưng đọc feature-state (tô màu tỉnh không cần dựng lại nguồn dữ liệu). */
+export function stateColorExpression(metric: MetricKey, missing = "#1a2333"): unknown[] {
+  return ["case", ["==", ["typeof", ["feature-state", "v"]], "number"],
+    rampExpression(metric, ["to-number", ["feature-state", "v"]]), missing];
 }
 
 const nf = new Map<number, Intl.NumberFormat>();

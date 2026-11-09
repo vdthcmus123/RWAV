@@ -144,3 +144,31 @@ def point_to_json(r: Any) -> dict:
 
 def _iso(t: datetime | None) -> str | None:
     return None if t is None else t.isoformat().replace("+00:00", "Z")
+
+
+# ------------------------------------------------------------------ Tổng quan toàn quốc (Dashboard)
+# Một dòng / giờ: thống kê qua mọi điểm của nguồn (từ obs_hourly) cho biểu đồ diễn biến 48 giờ.
+SQL_NATIONAL_HOURLY = """
+SELECT bucket AS t,
+       count(DISTINCT station_id)                    AS stations,
+       avg(temp_avg) AS temp_mean, min(temp_min) AS temp_min, max(temp_max) AS temp_max,
+       avg(rh_avg)   AS rh_mean,   min(rh_avg)   AS rh_min,   max(rh_avg)   AS rh_max,
+       avg(precip_sum) AS precip_mean, max(precip_sum) AS precip_max,
+       count(*) FILTER (WHERE precip_sum >= 0.1)     AS precip_stations,
+       avg(gust_max) AS gust_mean, max(gust_max) AS gust_max,
+       avg(pm25_avg) AS pm25_mean, max(pm25_avg) AS pm25_max,
+       avg(aqi_max)  AS aqi_mean,  max(aqi_max)  AS aqi_max
+FROM obs_hourly
+WHERE source = $1 AND bucket >= now() - make_interval(hours => $2)
+GROUP BY bucket
+ORDER BY bucket
+"""
+
+
+def national_row_to_json(r: Any) -> dict:
+    out: dict[str, Any] = {"t": _iso(r["t"]), "stations": r["stations"], "precip_stations": r["precip_stations"]}
+    for k in ("temp_mean", "temp_min", "temp_max", "rh_mean", "rh_min", "rh_max", "precip_mean", "precip_max",
+              "gust_mean", "gust_max", "pm25_mean", "pm25_max", "aqi_mean", "aqi_max"):
+        v = r[k]
+        out[k] = None if v is None else round(float(v), 2)
+    return out

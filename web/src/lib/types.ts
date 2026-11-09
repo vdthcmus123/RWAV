@@ -45,6 +45,79 @@ export interface SeriesResponse {
   points: SeriesPoint[];
 }
 
+export interface NationalPoint {
+  t: string;
+  stations: number;
+  precip_stations: number;
+  [k: string]: number | string | null;
+}
+
+export interface NationalResponse {
+  source: string;
+  hours: number;
+  points: NationalPoint[];
+}
+
+export interface ForecastHour {
+  t: string;
+  temperature_2m: number | null;
+  apparent_temperature: number | null;
+  relative_humidity_2m: number | null;
+  precipitation: number | null;
+  precipitation_probability: number | null;
+  weather_code: number | null;
+  wind_speed_10m: number | null;
+  wind_gusts_10m: number | null;
+  wind_direction_10m: number | null;
+}
+
+export interface ForecastDay {
+  date: string;
+  weather_code: number | null;
+  temperature_2m_max: number | null;
+  temperature_2m_min: number | null;
+  precipitation_sum: number | null;
+  precipitation_probability_max: number | null;
+  wind_gusts_10m_max: number | null;
+  uv_index_max: number | null;
+  aqi_max: number | null;
+  pm25_mean: number | null;
+}
+
+export interface ForecastAir {
+  t: string;
+  pm2_5: number | null;
+  pm10: number | null;
+  aqi: number | null;
+  level: string | null;
+}
+
+export interface ForecastResponse {
+  station_id: string;
+  name: string;
+  generated_at: string;
+  timezone: string;
+  elevation: number | null;
+  hourly: ForecastHour[];
+  daily: ForecastDay[];
+  air: ForecastAir[];
+  air_error: string | null;
+}
+
+export interface SummaryResponse {
+  generated_at: string;
+  ws_clients: number;
+  sources: { source: string; n: number; stations: number; latest: string | null; suspect: number }[];
+}
+
+export interface HealthResponse {
+  status: "ok" | "degraded";
+  db: boolean;
+  redis: boolean;
+  ws_clients: number;
+  time: string;
+}
+
 export interface LiveMessage {
   type: "observation" | "system" | "anomaly" | "alert";
   ts: string;

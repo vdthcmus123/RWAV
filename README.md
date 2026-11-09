@@ -12,6 +12,7 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 | **Tuần 4:** `ingestor` realtime, `db-sink`, `simulator` | ✅ code xong |
 | **Tuần 5:** `qc-processor` (6 kiểm tra), DLQ, VN_AQI giờ (NowCast) | ✅ code xong |
 | **Tuần 6:** FastAPI (REST + WebSocket) + React: bản đồ realtime, panel trạm có dải khí hậu nền | ✅ code xong |
+| **Tuần 6b:** giao diện nhiều trang — Dashboard bản đồ 34 tỉnh + biểu đồ, Địa điểm, So sánh, Dự báo 7 ngày, Hệ thống (các trang tuần sau đã có khung) | ✅ code xong |
 | Tuần 7: `anomaly-processor` (D1, D2, D3, D8) + topic `anomalies` | ⏭ tiếp theo |
 
 ## Yêu cầu
@@ -232,17 +233,25 @@ Bật thêm simulator nếu muốn thấy bản đồ cập nhật mỗi 10 giâ
 | `GET /api/stations` | 66 điểm (cache 5 phút) |
 | `GET /api/observations/latest?source=open_meteo` | Giá trị mới nhất mỗi trạm. Thời tiết và bụi được lấy riêng rồi ghép lại, kèm `precip_1h` (cache 30 s) |
 | `GET /api/stations/{id}/timeseries?metric=&source=&hours=72&bucket=hour` | Chuỗi `raw` / `hour` / `day`, kèm khí hậu nền **mean, std, p05, p95 theo đúng tháng và giờ Việt Nam** của từng điểm |
+| `GET /api/national/hourly?source=&hours=48` | Diễn biến toàn quốc theo giờ: trung bình / thấp nhất / cao nhất qua mọi điểm (từ `obs_hourly`, cache 2 phút) |
+| `GET /api/stations/{id}/forecast` | Dự báo 7 ngày (Open-Meteo) + VN_AQI giờ 5 ngày từ PM CAMS (NowCast). Không lưu DB, cache 30 phút |
 | `GET /api/system/summary` | Số bản ghi theo nguồn trong 1 giờ qua |
 | `WS /ws/live?source=open_meteo\|simulator\|all` | Message `{"type": "observation" \| "system", "ts", "data"}` (mục 11.2). Heartbeat mỗi 15 s |
 
-**Giao diện (`web/`)**: React 19, Vite, TypeScript, Tailwind v4, MapLibre GL, TanStack Query, Zustand, ECharts.
+**Giao diện (`web/`)**: React 19, Vite, TypeScript, Tailwind v4, MapLibre GL, TanStack Query, Zustand, ECharts. Router hash tự viết (`#/station/VN-HN-001`), không thêm thư viện.
 
-- **Bản đồ:** tô màu theo biến đang chọn (nhiệt độ, AQI, mưa 1 giờ, gió giật, độ ẩm, PM2.5, áp suất, gió). Điểm vừa nhận dữ liệu sẽ sáng lên trong 4 giây. Rê chuột để xem giá trị, bấm để mở panel. Luôn hiển thị nhãn **QĐ. Hoàng Sa** và **QĐ. Trường Sa (Việt Nam)**.
-- **Thanh KPI:** số điểm có số liệu (và số điểm có cờ QC), nơi nóng nhất, AQI cao nhất. Bấm vào để chuyển tới trạm đó.
-- **Panel trạm:** giá trị hiện tại của 8 biến, cùng biểu đồ 72 giờ. Biểu đồ có **dải khí hậu nền p05–p95** và đường trung bình nền, nên nhìn là biết lúc nào giá trị bất thường so với chính nơi đó, thời điểm đó.
-- **Thang màu và định dạng:** dùng chung với notebook EDA; AQI theo bảng màu VN_AQI chính thức. Số theo kiểu Việt Nam (`1.234,5`), giờ theo múi Asia/Ho_Chi_Minh.
-- **Bản đồ nền:** OpenFreeMap "dark" (dữ liệu © OpenStreetMap), miễn phí, không cần API key. Nếu không tải được, bản đồ chuyển sang nền tối trơn.
-- **Lệnh kiểm tra:** `npm test` chạy unit test (logic màu và trạng thái realtime). `npm run build` kiểm tra kiểu TypeScript rồi build bản production.
+| Trang | Đường dẫn | Nội dung |
+|---|---|---|
+| **Tổng quan** | `#/` | Bản đồ **chỉ lãnh thổ Việt Nam, 34 tỉnh/thành** (ranh giới sau 1/7/2025, có QĐ Hoàng Sa, Trường Sa), tô màu theo tỉnh (trung bình các điểm; AQI lấy điểm xấu nhất) hoặc theo điểm đo. Rê chuột vào tỉnh/điểm để xem số liệu, bấm tỉnh để phóng tới tỉnh và xem danh sách điểm, bấm điểm để mở trang Địa điểm, Esc để về toàn quốc. Bên phải: 5 KPI, diễn biến 48 giờ toàn quốc, phân bố VN_AQI, phân bố theo vùng, hoa gió, nhiệt độ–độ ẩm theo miền, mưa 1 giờ, xếp hạng 34 tỉnh, luồng cập nhật realtime |
+| **Địa điểm** | `#/station/{id}` | Giá trị hiện tại 8 biến; câu tóm tắt "cao/thấp hơn trung bình cùng giờ bao nhiêu" tính từ dữ liệu; biểu đồ nhiệt độ, độ ẩm, áp suất, PM2.5 có **dải khí hậu nền p05–p95**, tooltip hiện độ lệch và z-score; mưa, gió, VN_AQI theo mức. Chọn 24 giờ – 30 ngày |
+| **So sánh** | `#/compare?ids=…&var=…&h=…` | Tối đa 4 điểm (màu cố định theo ô), chuỗi thời gian, chu kỳ ngày, bảng thống kê và độ lệch khí hậu. URL chia sẻ được |
+| **Dự báo** | `#/forecast?id=…` | 7 thẻ ngày (thời tiết, max/min, mưa, xác suất mưa, gió giật, UV, AQI cao nhất), biểu đồ giờ nhiệt độ/cảm nhận, mưa, xác suất mưa, VN_AQI dự báo |
+| **Hệ thống** | `#/system` | Trạng thái API/DB/Redis, sơ đồ pipeline, số bản ghi theo nguồn trong 1 giờ |
+| Bất thường, Cảnh báo, AI Analyst, Replay | `#/anomalies` … | Khung trang + phạm vi sẽ làm (tuần 7, 8, 10–11, 12). Trang Cảnh báo đã có bảng ngưỡng hazard và "kiểm tra nhanh" theo số liệu hiện tại |
+
+- **Ranh giới tỉnh:** `web/public/geo/vn34.json` (~400 KB) tạo bằng `scripts/build_vn_geo.py` từ dữ liệu của Nguyễn Duy Liêm (2025). Không cần bản đồ nền bên ngoài nên chạy được cả khi offline.
+- **Thang màu và định dạng:** dùng chung với notebook EDA; AQI theo bảng màu VN_AQI chính thức; 3 màu miền và 4 màu so sánh lấy từ bảng màu đã kiểm định cho nền tối. Số theo kiểu Việt Nam (`1.234,5`), giờ theo múi Asia/Ho_Chi_Minh.
+- **Lệnh kiểm tra:** `npm test` chạy unit test (màu, trạng thái realtime, tổng hợp Dashboard, thời tiết). `npm run build` kiểm tra kiểu TypeScript rồi build bản production.
 
 ## Lệnh thường dùng
 
