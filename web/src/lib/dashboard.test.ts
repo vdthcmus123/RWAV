@@ -66,30 +66,49 @@ describe("thời tiết", () => {
   });
 });
 
-describe("mức an toàn thời tiết", () => {
-  it("chấm điểm theo mốc, chặn 1–10", async () => {
-    const { scoreOf, FACTORS } = await import("./safety");
-    const temp = FACTORS.find((f) => f.key === "temp")!.points;
-    expect(scoreOf(temp, 25)).toBe(10);
-    expect(scoreOf(temp, 35)).toBe(5);
-    expect(scoreOf(temp, 36)).toBe(4);
-    expect(scoreOf(temp, 50)).toBe(1);
-    expect(scoreOf(temp, -10)).toBe(1);
+describe("mức an toàn thời tiết (theo cấp tiêu chuẩn)", () => {
+  it("điểm chia đều theo số cấp", async () => {
+    const { categoryScore } = await import("./safety");
+    expect(categoryScore(0, 5)).toBe(10);
+    expect(categoryScore(4, 5)).toBe(1);
+    expect(categoryScore(1, 6)).toBe(8.2);
+    expect(categoryScore(1, 3)).toBe(5.5);
   });
-  it("chỉ số nóng gần bảng NOAA (30 °C, 70% ≈ 35 °C)", async () => {
-    const { heatIndex } = await import("./safety");
-    expect(heatIndex(30, 70)).toBeCloseTo(35.0, 0);
+  it("Heat Index khớp bảng NWS (90 °F, 70% ≈ 106 °F ≈ 41 °C -> Nguy hiểm)", async () => {
+    const { heatIndex, FACTORS, categoryIndex } = await import("./safety");
+    const hi = heatIndex(32.2, 70);
+    expect(hi).toBeCloseTo(41.1, 0);
+    expect(FACTORS[0].categories[categoryIndex(FACTORS[0], hi)].name).toBe("Nguy hiểm");
     expect(heatIndex(20, 50)).toBeLessThan(21);
   });
-  it("tổng hợp: điểm TB, diện tích, thiếu yếu tố", async () => {
-    const { safety, FACTORS } = await import("./safety");
-    const perfect = safety({ temperature_2m: 24, relative_humidity_2m: 55, precip_1h: 0, wind_gusts_10m: 10, aqi: 20, pm2_5: 5 }, 0);
+  it("cấp đúng ở các ngưỡng: WHO PM2.5, UV, lạnh, gió Beaufort", async () => {
+    const { FACTORS, categoryIndex } = await import("./safety");
+    const f = (k: string) => FACTORS.find((x) => x.key === k)!;
+    const cat = (k: string, v: number) => f(k).categories[categoryIndex(f(k), v)].name;
+    expect(cat("pm", 15)).toBe("Đạt AQG (≤ 15)");
+    expect(cat("pm", 15.5)).toBe("IT-4 (≤ 25)");
+    expect(cat("pm", 76)).toBe("Vượt IT-1 (> 75)");
+    expect(cat("uv", 2)).toBe("Thấp");
+    expect(cat("uv", 11)).toBe("Cực cao");
+    expect(cat("cold", 16)).toBe("Không rét đậm");
+    expect(cat("cold", 14)).toBe("Rét đậm");
+    expect(cat("cold", 12.9)).toBe("Rét hại");
+    expect(cat("wind", 38)).toBe("Dưới cấp 6");
+    expect(cat("wind", 62)).toBe("Cấp 8–9");
+    expect(cat("aqi", 50)).toBe("Tốt");
+    expect(cat("aqi", 151)).toBe("Xấu");
+  });
+  it("tổng hợp, diện tích và nhãn bị giới hạn bởi yếu tố nguy hiểm", async () => {
+    const { safety, safetyLabel, FACTORS } = await import("./safety");
+    const good = { temperature_2m: 22, relative_humidity_2m: 50, precip_1h: 0, wind_speed_10m: 10, aqi: 30 };
+    const perfect = safety({ m: good, tavg24: 22, pm24: 10, uv: 1 });
     expect(perfect.missing).toBe(0);
     expect(perfect.mean).toBe(10);
     expect(perfect.area).toBe(1);
     expect(perfect.factors).toHaveLength(FACTORS.length);
-    const noClim = safety({ temperature_2m: 24 }, null);
-    expect(noClim.area).toBe(null);
-    expect(noClim.missing).toBe(FACTORS.length - 1); // chỉ có nhiệt độ (cảm giác nóng cần thêm độ ẩm)
+    const smog = safety({ m: { ...good, aqi: 250 }, tavg24: 22, pm24: 120, uv: 1 });
+    expect(safetyLabel(smog).label).toBe("Nguy hiểm");
+    expect(safetyLabel(smog).capped).toBe(true);
+    expect(safety({ m: { temperature_2m: 24 } }).area).toBe(null);
   });
 });

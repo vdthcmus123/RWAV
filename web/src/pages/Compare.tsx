@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { EChart } from "../components/EChart";
 import { Icon } from "../components/Icons";
 import { MiniMap } from "../components/MiniMap";
-import { SafetyRadar, useTempZ } from "../components/SafetyRadar";
+import { SafetyRadar, useSafetyExtras } from "../components/SafetyRadar";
 import { StationPicker } from "../components/StationPicker";
 import { Empty, ErrorBox, Panel, Segmented, Skeleton } from "../components/ui";
 import { api } from "../lib/api";
@@ -58,8 +58,8 @@ export function Compare() {
     })),
   });
   const latest = useStore((s) => s.latest);
-  const zs = useTempZ(active.map((s) => s.id), source);
-  const safe = active.map((s) => ({ ...s, name: idx[s.id].name, result: safety(latest[s.id]?.metrics, zs[s.id] ?? null) }));
+  const extras = useSafetyExtras(active.map((s) => s.id), source);
+  const safe = active.map((s) => ({ ...s, name: idx[s.id].name, result: safety({ m: latest[s.id]?.metrics, ...extras[s.id] }) }));
   const loading = qs.some((q) => q.isLoading);
   const err = qs.find((q) => q.isError)?.error;
   const key = qs.map((q) => q.dataUpdatedAt).join(",");
@@ -159,11 +159,11 @@ export function Compare() {
           {/* mỗi điểm một đa giác riêng (small multiples) — cùng thang 0–10 nên so diện tích trực tiếp được */}
           <div className={`grid grid-cols-1 gap-3 md:grid-cols-2 ${safe.length >= 4 ? "2xl:grid-cols-4" : safe.length === 3 ? "xl:grid-cols-3" : ""}`}>
             {safe.map((s) => {
-              const l = safetyLabel(s.result.mean);
+              const l = safetyLabel(s.result);
               return (
                 <Panel key={s.id} className="h-[400px]"
                   title={<span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />{s.name}</span>}
-                  subtitle={`Mức an toàn thời tiết hiện tại · ${FACTORS.length} yếu tố, 1–10 điểm`}
+                  subtitle={`Mức an toàn thời tiết · ${FACTORS.length} yếu tố theo cấp tiêu chuẩn${s.result.worst && s.result.worst.score !== null && s.result.worst.score < 5 ? ` · xấu nhất: ${s.result.worst.label} (${s.result.worst.category})` : ""}`}
                   actions={<a href={`#/station/${s.id}`} className="rounded-md px-2 py-1 text-[11.5px] text-sky-300 hover:bg-white/[0.06]">Chi tiết</a>}>
                   <div className="flex h-full flex-col">
                     <div className="flex items-baseline gap-2">
@@ -171,6 +171,15 @@ export function Compare() {
                       <span className="rounded px-1.5 py-0.5 text-xs font-semibold" style={{ background: l.color + "26", color: l.color }}>{l.label}</span>
                       <span className="ml-auto text-xs text-slate-400">Diện tích <b className="tabular-nums text-slate-100">{s.result.area === null ? "–" : `${fmtNumber(s.result.area * 100, 0)}%`}</b></span>
                     </div>
+                    {(() => {
+                      const ex = extras[s.id];
+                      const notes = [
+                        ...s.result.factors.filter((f) => f.score === null).map((f) => `thiếu ${f.label}`),
+                        ...(ex?.tavgHours && ex.tavgHours < 18 ? [`Lạnh tạm tính từ ${ex.tavgHours}/24 giờ`] : []),
+                        ...(ex?.pmHours && ex.pmHours < 18 ? [`PM2.5 tạm tính từ ${ex.pmHours}/24 giờ`] : []),
+                      ];
+                      return notes.length ? <p className="mt-1 text-[11px] text-amber-300/80">{notes.join(" · ")}</p> : null;
+                    })()}
                     <div className="min-h-0 flex-1">
                       <SafetyRadar series={[{ name: s.name, color: s.color, result: s.result }]} showValues />
                     </div>

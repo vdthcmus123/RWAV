@@ -184,7 +184,7 @@ async def station_forecast(station_id: str):
         return {"station_id": station_id, "name": st["name"], "generated_at": now_iso(), **data}
 
     try:
-        return await cached(f"api:forecast:{station_id}", 1800, load)
+        return await cached(f"api:forecast:v2:{station_id}", 1800, load)
     except Exception as e:  # noqa: BLE001
         log.warning("Dự báo lỗi cho %s: %s", station_id, e)
         raise HTTPException(502, f"Không lấy được dự báo từ Open-Meteo: {e}") from e

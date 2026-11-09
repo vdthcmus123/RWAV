@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { MiniMap } from "../components/MiniMap";
-import { SafetyRadar, useTempZ } from "../components/SafetyRadar";
+import { SafetyRadar, useSafetyExtras } from "../components/SafetyRadar";
 import { SeriesChart, useSeries } from "../components/SeriesChart";
 import { StationPicker } from "../components/StationPicker";
 import { AqiPill, Empty, Panel, Segmented, Skeleton } from "../components/ui";
@@ -178,16 +178,18 @@ function WindNow({ speed, dir }: { speed: number | null | undefined; dir: number
   );
 }
 
-/** Mức an toàn thời tiết hiện tại: đa giác + bảng điểm từng yếu tố. */
+/** Mức an toàn thời tiết hiện tại: đa giác + điểm từng yếu tố theo cấp của tiêu chuẩn. */
 function SafetyPanel({ st, source }: { st: Station; source: string }) {
   const item = useStore((s) => s.latest[st.station_id]);
-  const z = useTempZ([st.station_id], source)[st.station_id];
-  const res = useMemo(() => safety(item?.metrics, z), [item, z]);
-  const lab = safetyLabel(res.mean);
+  const extra = useSafetyExtras([st.station_id], source)[st.station_id];
+  const res = useMemo(() => safety({ m: item?.metrics, ...extra }), [item, extra]);
+  const lab = safetyLabel(res);
+  const hoursOf = (k: string) => (k === "cold" ? extra?.tavgHours : extra?.pmHours);
   return (
-    <Panel title="Mức an toàn thời tiết hiện tại" subtitle={`${FACTORS.length} yếu tố, mỗi yếu tố 1–10 điểm (10 = tốt/an toàn) · diện tích đa giác càng lớn càng an toàn · so sánh giữa các điểm ở trang So sánh`}
+    <Panel title="Mức an toàn thời tiết hiện tại"
+      subtitle={`${FACTORS.length} yếu tố, mỗi yếu tố chấm theo cấp của một tiêu chuẩn đã công bố (cấp tốt nhất = 10, xấu nhất = 1) · diện tích càng lớn càng an toàn`}
       actions={<a href={href(`/compare?ids=${st.station_id}`)} className="rounded-md px-2 py-1 text-[11.5px] text-sky-300 hover:bg-white/[0.06]">So sánh với nơi khác</a>}>
-      <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-[460px_1fr]">
+      <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-[440px_1fr]">
         <div className="relative h-[340px]">
           <SafetyRadar series={[{ name: st.name, color: "#38bdf8", result: res }]} />
         </div>
@@ -197,22 +199,32 @@ function SafetyPanel({ st, source }: { st: Station; source: string }) {
             <span className="rounded-md px-2 py-0.5 text-sm font-semibold" style={{ background: lab.color + "26", color: lab.color }}>{lab.label}</span>
             <span className="text-sm text-slate-400">Diện tích {res.area === null ? "–" : `${fmtNumber(res.area * 100, 0)}%`} so với tối đa
               {res.missing > 0 && <span className="text-slate-500"> · thiếu {res.missing} yếu tố</span>}</span>
+            {lab.capped && res.worst && (
+              <span className="text-xs text-orange-300">Nhãn bị giới hạn bởi “{res.worst.label}: {res.worst.category}”</span>
+            )}
           </div>
-          <ul className="grid grid-cols-1 gap-x-6 gap-y-1.5 xl:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-x-6 gap-y-2 xl:grid-cols-2">
             {res.factors.map((f, i) => {
               const meta = FACTORS[i];
               const c = f.score === null ? "#475569" : f.score >= 8 ? "#34d399" : f.score >= 6 ? "#a3e635" : f.score >= 4 ? "#facc15" : "#f87171";
               return (
-                <li key={f.key} className="text-xs" title={meta.hint}>
+                <li key={f.key} className="text-xs">
                   <div className="flex items-center gap-2">
-                    <span className="w-24 text-slate-300">{f.label}</span>
-                    <span className="relative h-1.5 flex-1 rounded-full bg-white/[0.06]">
-                      <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${((f.score ?? 0) / 10) * 100}%`, background: c }} />
+                    <span className="w-20 text-slate-300">{f.label}</span>
+                    <span className="flex flex-1 gap-[2px]" aria-label={f.level === null ? "chưa có" : `cấp ${f.level + 1}/${f.levels}`}>
+                      {Array.from({ length: f.levels }, (_, k) => (
+                        <span key={k} className="h-1.5 flex-1 rounded-sm" style={{ background: f.level !== null && k <= f.levels - 1 - f.level ? c : "rgba(255,255,255,0.06)" }} />
+                      ))}
                     </span>
                     <b className="w-8 text-right tabular-nums text-white">{f.score === null ? "–" : fmtNumber(f.score, 1)}</b>
                   </div>
-                  <p className="pl-[104px] text-[11px] tabular-nums text-slate-500">
-                    {f.value === null ? (f.key === "stab" ? "chưa có khí hậu nền" : "chưa có số liệu") : `${fmtNumber(f.value, meta.decimals)} ${meta.unit}`} · {meta.hint}
+                  <p className="pl-[88px] text-[11px] tabular-nums text-slate-500">
+                    {f.value === null ? <span className="text-amber-300/80">{MISSING_WHY[f.key] ?? "chưa có số liệu"}</span>
+                      : <><span className="text-slate-300">{fmtNumber(f.value, meta.decimals)} {meta.unit}</span> · {f.category}</>}
+                    {(f.key === "cold" || f.key === "pm") && f.value !== null && (hoursOf(f.key) ?? 24) < 18 && (
+                      <span className="text-amber-300/80"> · tạm tính từ {hoursOf(f.key)}/24 giờ</span>
+                    )}
+                    {" · "}<span className="text-slate-600">{meta.source}</span>
                   </p>
                 </li>
               );
@@ -223,3 +235,10 @@ function SafetyPanel({ st, source }: { st: Station; source: string }) {
     </Panel>
   );
 }
+
+const MISSING_WHY: Record<string, string> = {
+  cold: "chưa có số liệu nhiệt độ 24 giờ qua",
+  pm: "chưa có số liệu PM2.5 24 giờ qua",
+  uv: "chưa lấy được chỉ số UV (cần build lại API)",
+  aqi: "chưa đủ số liệu để tính AQI giờ",
+};
