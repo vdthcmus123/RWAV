@@ -1,11 +1,36 @@
 # RWAV — hạ tầng phát triển (Giai đoạn 1)
 # Chạy:  docker compose up -d
-# Các service ứng dụng (ingestor, qc-processor, ...) sẽ được bổ sung ở các tuần sau.
+# Tuần 4: ingestor, db-sink (tự chạy) và simulator (profile "sim").
 
 name: rwav
 
 x-restart: &restart
   restart: unless-stopped
+
+# Cấu hình chung cho các service Python (cùng một image)
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/python-service.Dockerfile
+  image: rwav-python:dev
+  depends_on:
+    kafka:
+      condition: service_healthy
+    kafka-init:
+      condition: service_completed_successfully
+    timescaledb:
+      condition: service_healthy
+  mem_limit: 256m
+
+x-app-env: &app-env
+  KAFKA_BOOTSTRAP: kafka:9092
+  POSTGRES_HOST: timescaledb
+  POSTGRES_PORT: 5432
+  POSTGRES_DB: ${POSTGRES_DB:-rwav}
+  POSTGRES_USER: ${POSTGRES_USER:-rwav}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rwav}
+  REDIS_URL: redis://redis:6379/0
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 services:
   # ---------------------------------------------------------------- Kafka (KRaft, 1 node)
@@ -111,6 +136,39 @@ services:
       timeout: 3s
       retries: 10
     mem_limit: 320m
+
+  # ================================================================ services ứng dụng (tuần 4)
+  ingestor:
+    <<: [*restart, *app]
+    container_name: rwav-ingestor
+    command: ["python", "-m", "services.ingestor"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: ingestor
+      INGEST_WEATHER_INTERVAL_S: ${INGEST_WEATHER_INTERVAL_S:-3600}
+      INGEST_AQ_INTERVAL_S: ${INGEST_AQ_INTERVAL_S:-3600}
+      INGEST_DAILY_BUDGET: ${INGEST_DAILY_BUDGET:-1800}
+    volumes:
+      - ./data:/app/data   # sổ ghi ngân sách gọi API (data/ingest_usage.json)
+
+  db-sink:
+    <<: [*restart, *app]
+    container_name: rwav-db-sink
+    command: ["python", "-m", "services.db_sink"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: db-sink
+      SINK_TOPICS: ${SINK_TOPICS:-raw.weather,raw.aqi}
+
+  simulator:
+    <<: [*restart, *app]
+    container_name: rwav-simulator
+    profiles: ["sim"]          # không tự chạy; bật bằng: docker compose --profile sim up -d simulator
+    command: ["python", "-m", "services.simulator"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: simulator
+      SIM_INTERVAL_S: ${SIM_INTERVAL_S:-10}
 
 volumes:
   kafka-data:

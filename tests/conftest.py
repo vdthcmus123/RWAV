@@ -2,6 +2,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-for p in (ROOT / "libs" / "common", ROOT / "scripts"):
+for p in (ROOT, ROOT / "libs" / "common", ROOT / "scripts"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))

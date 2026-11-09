@@ -9,6 +9,8 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 | **Tuần 1:** hạ tầng Docker, schema DB, danh sách điểm, `libs/common` | ✅ xong |
 | **Tuần 2:** backfill ERA5 1995–2024 + CAMS, tính climatology | 🔄 code xong, đang tải dữ liệu (~4 ngày) |
 | **Tuần 3:** EDA (4 notebook, ~45 biểu đồ) + `insight_facts` | ✅ code xong, chạy lại khi dữ liệu đủ |
+| **Tuần 4:** `ingestor` realtime, `db-sink`, `simulator` | ✅ code xong |
+| Tuần 5: `qc-processor` (6 kiểm tra), DLQ, VN_AQI NowCast, AQICN/OpenAQ | ⏭ tiếp theo |
 
 ## Yêu cầu
 
@@ -75,7 +77,7 @@ python scripts/backfill_history.py                  # tải tới khi hết hạ
 
 Gói miễn phí của Open-Meteo tính **trọng số** cho mỗi lượt gọi theo công thức `số điểm × số ngày/14 × số biến/10`, với hạn mức 10.000 lượt/ngày, 5.000 lượt/giờ và 600 lượt/phút. Toàn bộ dữ liệu cần khoảng **37.000 lượt, tức khoảng 4 ngày**. Script được thiết kế để chạy dần qua nhiều ngày:
 
-- Tự giới hạn ở 9.000 lượt/ngày, 4.500 lượt/giờ và 500 lượt/phút. Lượng đã dùng được ghi vào `data/history/_usage.json`, nên các lần chạy khác nhau trong cùng ngày vẫn cộng chung hạn mức.
+- Tự giới hạn ở 8.000 lượt/ngày (chừa 1.800 cho ingestor realtime), 4.500 lượt/giờ và 500 lượt/phút. Lượng đã dùng được ghi vào `data/history/_usage.json`, nên các lần chạy khác nhau trong cùng ngày vẫn cộng chung hạn mức.
 - Bỏ qua file đã tải. Bạn cứ **chạy lại mỗi ngày** cho tới khi báo `Còn 0 file`. Dừng giữa chừng bằng Ctrl+C cũng không sao.
 - Thứ tự tải: CAMS trước, rồi ERA5 năm 2024 cho mọi điểm (đủ dữ liệu để replay bão Yagi), rồi trung tâm tỉnh từ năm mới về năm cũ, cuối cùng là điểm lưới.
 - Nếu cần nhanh hơn, có thể tải trước cho trung tâm tỉnh với giai đoạn ngắn hơn, ví dụ `--kinds province_center --start-year 2005`.
@@ -125,6 +127,43 @@ python scripts/load_insight_facts.py   # nạp phát hiện vào bảng insight_
 - **Bản đồ:** đường biên lấy từ Natural Earth, tải một lần về `data/geo/`. Bản đồ luôn thể hiện **QĐ. Hoàng Sa** và ô phụ **QĐ. Trường Sa**.
 - **Dữ liệu giả lập:** `tests/fixtures/synthetic_history.py` sinh dữ liệu giả lập **chỉ để test** pipeline vẽ; không dùng cho phân tích.
 
+## Tuần 4: dữ liệu live chảy vào DB
+
+```
+Open-Meteo (current + minutely_15) ──► ingestor ──► raw.weather ─┐
+Open-Meteo Air Quality (CAMS)      ──► ingestor ──► raw.aqi ─────┼──► db-sink ──► observations (TimescaleDB)
+                                       simulator ──► (cả hai) ───┘        │
+                                                                         └──► dlq (bản ghi lỗi + lý do)
+```
+
+```powershell
+docker compose up -d --build              # build image Python lần đầu (~1–2 phút), chạy ingestor + db-sink
+docker compose logs -f ingestor db-sink   # xem log (JSON); Ctrl+C để thoát xem log
+python scripts/check_pipeline.py          # kiểm tra dữ liệu đã vào DB
+
+docker compose --profile sim up -d simulator   # (tùy chọn) dữ liệu giả lập mỗi 10 giây
+docker compose stop simulator
+```
+
+Chạy thử ingestor ngoài Docker, không cần Kafka: `python -m services.ingestor --once --dry-run`.
+
+| Service | Việc làm | Điểm thiết kế |
+|---|---|---|
+| `ingestor` | Gọi Open-Meteo cho 66 điểm (gom 33 tọa độ/request), chuẩn hoá về `Observation` | Lịch căn theo đồng hồ; chỉ phát khi API có mốc thời gian mới; ngân sách gọi API riêng (`data/ingest_usage.json`) |
+| `db-sink` | Kafka → `observations` | Lô 500 bản ghi/1 s; COPY + upsert; commit offset sau khi ghi DB; trạm lạ hoặc JSON lỗi → `dlq` |
+| `simulator` | Sinh dữ liệu theo climatology + nhiễu AR(1), mỗi 10 s | `source = "simulator"`, tách biệt dữ liệu thật; tắt mặc định |
+
+**Một số điểm cần biết:**
+
+- **Lượng mưa:** lượng mưa trong mỗi bản ghi là **tổng của bước thời gian** (15 phút với Open-Meteo, 10 giây với simulator), nên `obs_hourly.precip_sum` cộng lại ra đúng lượng mưa giờ.
+- **Gộp thời tiết và bụi:** thời tiết và bụi của cùng một trạm, cùng nguồn, cùng mốc giờ được ghi chung một dòng. Upsert dùng `COALESCE`, nên cột không có giá trị mới sẽ giữ giá trị cũ. Ghi lặp lại một bản ghi cho kết quả không đổi.
+- **Ngân sách API:** Open-Meteo miễn phí 10.000 lượt/ngày. Trong lúc backfill còn chạy (8.000 lượt/ngày), ingestor lấy dữ liệu **mỗi giờ** (1.800 lượt/ngày). Khi backfill xong, sửa `.env` như sau rồi chạy `docker compose up -d ingestor`:
+  ```
+  INGEST_WEATHER_INTERVAL_S=900
+  INGEST_DAILY_BUDGET=6000
+  ```
+- **Hai luồng dữ liệu tách biệt:** `open_meteo` là dữ liệu mô hình dự báo, khác ERA5 dùng làm climatology. `simulator` tạo luồng tần suất cao để đo độ trễ end-to-end; db-sink log p50/p95 mỗi 60 giây.
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |
@@ -156,12 +195,18 @@ RWAV/
 │   ├── ratelimit.py             # giới hạn tốc độ theo trọng số, có sổ ghi
 │   ├── climatology.py           # thống kê theo (tháng, giờ VN)
 │   ├── settings.py · logging.py · stations.py · topics.py
+├── services/
+│   ├── ingestor/                # Open-Meteo realtime -> raw.weather, raw.aqi
+│   ├── db_sink/                 # Kafka -> observations (COPY + upsert)
+│   └── simulator/               # dữ liệu giả lập theo climatology
+├── docker/python-service.Dockerfile
 ├── scripts/
 │   ├── kafka/create_topics.sh
 │   ├── smoke_test.py
 │   ├── backfill_history.py      # tải ERA5 + CAMS, resume được
 │   ├── build_climatology.py
-│   └── load_insight_facts.py
+│   ├── load_insight_facts.py
+│   └── check_pipeline.py
 └── tests/unit/
 ```
 

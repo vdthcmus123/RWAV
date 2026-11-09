@@ -52,8 +52,8 @@ from rwav_common.stations import Station, load_stations  # noqa: E402
 
 DATA_DIR = Path(os.environ.get("RWAV_DATA_DIR") or REPO / "data") / "history"
 
-# Hạn mức an toàn, thấp hơn mức công bố (600/phút, 5.000/giờ, 10.000/ngày)
-DEFAULT_LIMITS = {"minute": 500.0, "hour": 4500.0, "day": 9000.0}
+# Hạn mức an toàn, thấp hơn mức công bố (600/phút, 5.000/giờ, 10.000/ngày); chừa phần cho ingestor
+DEFAULT_LIMITS = {"minute": 500.0, "hour": 4500.0, "day": 8000.0}  # + ingestor 1.800 < 10.000
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,71 @@
+"""Kiểm tra pipeline ingest -> Kafka -> DB đang chạy đúng (đọc từ TimescaleDB).
+
+In ra theo từng nguồn (open_meteo, simulator, ...):
+  - số dòng và số trạm có dữ liệu trong N giờ gần nhất
+  - mốc event_time mới nhất, độ trễ ingest trung bình (ingest_time − event_time)
+  - mức đầy đủ của từng biến (tỉ lệ không NULL)
+và vài dòng từ continuous aggregate obs_hourly để chắc tổng hợp theo giờ hoạt động.
+
+  python scripts/check_pipeline.py            # 3 giờ gần nhất
+  python scripts/check_pipeline.py --hours 24
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "libs" / "common"))
+
+from rwav_common.schemas import METRIC_TO_COLUMN  # noqa: E402
+from rwav_common.settings import get_settings  # noqa: E402
+
+COLS = list(dict.fromkeys(METRIC_TO_COLUMN.values()))
+
+
+async def main(hours: int) -> int:
+    import asyncpg
+
+    conn = await asyncpg.connect(get_settings().database_url)
+    try:
+        n_st = await conn.fetchval("SELECT count(*) FROM stations")
+        rows = await conn.fetch(
+            f"""SELECT source, count(*) AS n, count(DISTINCT station_id) AS stations,
+                       max(event_time) AS latest, avg(extract(epoch FROM ingest_time - event_time)) AS lag_s,
+                       {", ".join(f"avg(({c} IS NOT NULL)::int) AS {c}" for c in COLS)}
+                FROM observations WHERE event_time > now() - make_interval(hours => $1)
+                GROUP BY source ORDER BY source""", hours)
+        if not rows:
+            print(f"✘ Không có dữ liệu trong {hours} giờ qua. Kiểm tra: docker compose ps / logs ingestor db-sink")
+            return 1
+        for r in rows:
+            age = await conn.fetchval("SELECT extract(epoch FROM now() - $1::timestamptz)", r["latest"])
+            print(f"\n== {r['source']}: {r['n']:,} dòng · {r['stations']}/{n_st} trạm · mới nhất "
+                  f"{r['latest']:%Y-%m-%d %H:%M} UTC ({age / 60:.0f} phút trước) · trễ ingest TB {r['lag_s']:.0f}s")
+            filled = [f"{c} {r[c]:.0%}" for c in COLS if r[c] and r[c] > 0]
+            print("   đủ dữ liệu: " + ", ".join(filled))
+        hourly = await conn.fetch(
+            """SELECT station_id, bucket, round(temp_avg::numeric, 1) AS t, round(precip_sum::numeric, 2) AS mua,
+                      round(pm25_avg::numeric, 1) AS pm25, n_obs
+               FROM obs_hourly WHERE station_id = 'VN-HN-001' ORDER BY bucket DESC LIMIT 5""")
+        print("\nobs_hourly (Hà Nội, 5 giờ gần nhất):")
+        for h in hourly:
+            print(f"   {h['bucket']:%d/%m %H:%M} UTC  T={h['t']}°C  mưa={h['mua']} mm  "
+                  f"PM2.5={h['pm25']}  n={h['n_obs']}")
+        ok = any(r["stations"] == n_st for r in rows)
+        print("\n✔ Pipeline có dữ liệu cho đủ trạm." if ok else "\n⚠ Chưa nguồn nào đủ trạm (có thể vừa khởi động).")
+        return 0
+    finally:
+        await conn.close()
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--hours", type=int, default=3)
+    a = p.parse_args()
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    sys.exit(asyncio.run(main(a.hours)))

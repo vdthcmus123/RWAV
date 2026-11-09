@@ -133,3 +133,81 @@ def air_quality_params(lat: float, lon: float, start: date, end: date) -> dict[s
         "timezone": "GMT",
         "timeformat": "unixtime",
     }
+
+
+# ============================================================================ realtime
+# Biến tức thời lấy từ `current` (dựng từ dữ liệu 15 phút); mưa lấy từ `minutely_15` vì giá trị mưa
+# là TỔNG của bước thời gian liền trước -> cộng 4 bước 15 phút = mưa 1 giờ, khớp quy ước ERA5 theo giờ.
+CURRENT_WEATHER = tuple(v for v in ERA5_HOURLY if v != "precipitation")
+CURRENT_AQ = CAMS_HOURLY
+CURRENT_INTERVAL_S = 900
+
+
+def _coords(lats, lons) -> dict[str, str]:
+    return {"latitude": ",".join(f"{x:.4f}" for x in lats), "longitude": ",".join(f"{x:.4f}" for x in lons)}
+
+
+def forecast_current_params(lats, lons) -> dict[str, str]:
+    return {
+        **_coords(lats, lons),
+        "current": ",".join(CURRENT_WEATHER),
+        "minutely_15": "precipitation",
+        "past_minutely_15": "2",
+        "forecast_minutely_15": "1",
+        "timezone": "GMT",
+        "timeformat": "unixtime",
+        "wind_speed_unit": "kmh",
+    }
+
+
+def air_quality_current_params(lats, lons) -> dict[str, str]:
+    return {
+        **_coords(lats, lons),
+        "current": ",".join(CURRENT_AQ),
+        "domains": "cams_global",
+        "timezone": "GMT",
+        "timeformat": "unixtime",
+    }
+
+
+@dataclass(frozen=True)
+class CurrentReading:
+    point: GridPoint
+    time: int                      # unixtime (UTC) của giá trị hiện tại
+    interval_s: int                # độ dài bước (900 với weather, 3600 với AQ)
+    values: dict[str, float | None]
+
+
+def _num(v) -> float | None:
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f and abs(f) != float("inf") else None
+
+
+def parse_current(body: dict | list, variables: tuple[str, ...], with_minutely_precip: bool = False
+                  ) -> list[CurrentReading]:
+    """Response (timeformat=unixtime) -> một CurrentReading cho mỗi tọa độ, giữ thứ tự gửi đi.
+
+    Nếu `with_minutely_precip`, lấy `precipitation` từ minutely_15 tại đúng mốc `current.time`
+    (tổng mưa 15 phút kết thúc ở mốc đó)."""
+    items = body if isinstance(body, list) else [body]
+    out = []
+    for item in items:
+        cur = item.get("current")
+        if not cur or "time" not in cur:
+            raise OpenMeteoError(200, "response thiếu current.time")
+        t = int(cur["time"])
+        values = {v: _num(cur.get(v)) for v in variables}
+        if with_minutely_precip:
+            m15 = item.get("minutely_15") or {}
+            times = m15.get("time") or []
+            precs = m15.get("precipitation") or []
+            values["precipitation"] = next((_num(p) for tt, p in zip(times, precs, strict=False) if int(tt) == t),
+                                           None)
+        point = GridPoint(item.get("latitude"), item.get("longitude"), item.get("elevation"))
+        out.append(CurrentReading(point, t, int(cur.get("interval") or CURRENT_INTERVAL_S), values))
+    return out

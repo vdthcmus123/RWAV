@@ -2,6 +2,7 @@ from datetime import date
 
 import backfill_history as bf
 import pytest
+
 from rwav_common.openmeteo import RateLimited
 from rwav_common.ratelimit import BudgetExhausted, WeightedRateLimiter
 from rwav_common.stations import load_stations
@@ -33,7 +34,7 @@ def test_cams_first_year_starts_august():
 def test_total_weight_estimate():
     plan = bf.build_plan(STATIONS, {"era5"}, 1995, 2024, TODAY)
     total = sum(t.weight for t in plan)
-    assert 35_000 < total < 37_000                   # ≈ 4 ngày với 9.000 lượt/ngày
+    assert 35_000 < total < 37_000                   # ≈ 4,5 ngày với 8.000 lượt/ngày
 
 
 class FakeFetch:
