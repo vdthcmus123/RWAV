@@ -1,0 +1,146 @@
+"""Truy vấn SQL cho API (không phụ thuộc FastAPI để test riêng được).
+
+Quy ước tên biến ở API = tên chuẩn của hệ thống (theo Open-Meteo): temperature_2m, relative_humidity_2m, ...
+Ánh xạ sang cột của bảng / continuous aggregate nằm trong các dict bên dưới.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from rwav_common.schemas import METRIC_TO_COLUMN
+
+METRICS = list(METRIC_TO_COLUMN)  # tên chuẩn
+COLUMN_TO_METRIC = {v: k for k, v in METRIC_TO_COLUMN.items()}
+WEATHER_COLS = ["temperature_2m", "relative_humidity", "precipitation", "wind_speed_10m", "wind_gusts_10m",
+                "wind_direction", "surface_pressure"]
+AQ_COLS = ["pm2_5", "pm10", "aqi"]
+
+HOURLY_COL = {  # obs_hourly
+    "temperature_2m": "temp_avg", "relative_humidity_2m": "rh_avg", "precipitation": "precip_sum",
+    "wind_speed_10m": "wind_avg", "wind_gusts_10m": "gust_max", "surface_pressure": "pressure_avg",
+    "pm2_5": "pm25_avg", "pm10": "pm10_avg", "aqi": "aqi_max",
+}
+DAILY_COL = {  # obs_daily
+    "temperature_2m": "temp_avg", "relative_humidity_2m": "rh_avg", "precipitation": "precip_sum",
+    "wind_gusts_10m": "gust_max", "pm2_5": "pm25_avg", "aqi": "aqi_max",
+}
+BUCKETS = ("raw", "hour", "day")
+MAX_RAW_POINTS = 5000
+
+SQL_STATIONS = """
+SELECT station_id, name, province, region, region_code, lat, lon, elevation_m, kind
+FROM stations WHERE active ORDER BY region_code, lat DESC
+"""
+
+# Thời tiết và bụi thường ở các dòng khác nhau (mốc 15 phút vs 1 giờ) -> lấy bản mới nhất của từng loại
+SQL_LATEST = f"""
+WITH w AS (
+    SELECT DISTINCT ON (station_id) station_id, event_time, qc_flag, {", ".join(WEATHER_COLS)}
+    FROM observations
+    WHERE source = $1 AND event_time > now() - make_interval(hours => $2) AND temperature_2m IS NOT NULL
+    ORDER BY station_id, event_time DESC
+), a AS (
+    SELECT DISTINCT ON (station_id) station_id, event_time AS aq_time, {", ".join(AQ_COLS)}
+    FROM observations
+    WHERE source = $1 AND event_time > now() - make_interval(hours => $2)
+      AND (pm2_5 IS NOT NULL OR pm10 IS NOT NULL)
+    ORDER BY station_id, event_time DESC
+), p AS (
+    SELECT station_id, sum(precipitation) AS precip_1h
+    FROM observations
+    WHERE source = $1 AND event_time > now() - interval '1 hour'
+    GROUP BY station_id
+)
+SELECT s.station_id, w.event_time, w.qc_flag, a.aq_time, p.precip_1h,
+       {", ".join(f"w.{c}" for c in WEATHER_COLS)}, {", ".join(f"a.{c}" for c in AQ_COLS)}
+FROM stations s
+LEFT JOIN w ON w.station_id = s.station_id
+LEFT JOIN a ON a.station_id = s.station_id
+LEFT JOIN p ON p.station_id = s.station_id
+WHERE s.active AND (w.station_id IS NOT NULL OR a.station_id IS NOT NULL)
+"""
+
+SQL_SUMMARY = """
+SELECT source, count(*) AS n, count(DISTINCT station_id) AS stations, max(event_time) AS latest,
+       count(*) FILTER (WHERE qc_flag = 'suspect') AS suspect
+FROM observations WHERE event_time > now() - interval '1 hour'
+GROUP BY source ORDER BY source
+"""
+
+
+def _baseline_join(time_expr: str) -> str:
+    """Ghép khí hậu nền theo (tháng, giờ) giờ Việt Nam của mỗi điểm."""
+    return f"""
+LEFT JOIN climatology c ON c.station_id = $1 AND c.metric = $2
+     AND c.month = extract(month FROM {time_expr} AT TIME ZONE 'Asia/Ho_Chi_Minh')::int
+     AND c.hour = extract(hour FROM {time_expr} AT TIME ZONE 'Asia/Ho_Chi_Minh')::int"""
+
+
+def timeseries_sql(metric: str, bucket: str) -> tuple[str, bool]:
+    """SQL chuỗi thời gian. Tham số: $1 station_id, $2 metric, $3 source, $4 from, $5 to.
+    Trả về (sql, có_baseline)."""
+    if metric not in METRIC_TO_COLUMN:
+        raise ValueError(f"metric không hợp lệ: {metric}")
+    if bucket not in BUCKETS:
+        raise ValueError(f"bucket không hợp lệ: {bucket}")
+    if bucket == "day":
+        col = DAILY_COL.get(metric)
+        if col is None:
+            raise ValueError(f"{metric} không có trong obs_daily")
+        return (f"""SELECT o.bucket AS t, o.{col} AS v, NULL::real AS mean, NULL::real AS std,
+                          NULL::real AS p05, NULL::real AS p95, o.n_obs AS n
+                   FROM obs_daily o
+                   WHERE o.station_id = $1 AND $2::text IS NOT NULL AND o.source = $3
+                     AND o.bucket >= $4 AND o.bucket < $5
+                   ORDER BY o.bucket""", False)
+    has_base = metric not in ("aqi", "wind_direction_10m")
+    base_cols = "c.mean, c.std, c.p05, c.p95" if has_base else \
+        "NULL::real AS mean, NULL::real AS std, NULL::real AS p05, NULL::real AS p95"
+    join = _baseline_join("o.t") if has_base else ""
+    if bucket == "hour":
+        col = HOURLY_COL.get(metric)
+        if col is None:
+            raise ValueError(f"{metric} không có trong obs_hourly")
+        inner = f"""SELECT bucket AS t, {col} AS v, n_obs AS n FROM obs_hourly
+                    WHERE station_id = $1 AND source = $3 AND bucket >= $4 AND bucket < $5"""
+    else:
+        col = METRIC_TO_COLUMN[metric]
+        inner = f"""SELECT event_time AS t, {col} AS v, 1 AS n FROM observations
+                    WHERE station_id = $1 AND source = $3 AND event_time >= $4 AND event_time < $5
+                      AND {col} IS NOT NULL
+                    ORDER BY event_time DESC LIMIT {MAX_RAW_POINTS}"""
+    sql = f"""SELECT o.t, o.v, {base_cols}, o.n
+              FROM ({inner}) o {join}
+              WHERE $2::text IS NOT NULL
+              ORDER BY o.t"""
+    return sql, has_base
+
+
+def latest_row_to_json(r: Any) -> dict:
+    """Dòng SQL_LATEST -> JSON với tên biến chuẩn."""
+    metrics = {}
+    for c in WEATHER_COLS + AQ_COLS:
+        v = r[c]
+        metrics[COLUMN_TO_METRIC[c]] = None if v is None else round(float(v), 2)
+    metrics["precip_1h"] = None if r["precip_1h"] is None else round(float(r["precip_1h"]), 2)
+    return {
+        "station_id": r["station_id"],
+        "event_time": _iso(r["event_time"]),
+        "aq_time": _iso(r["aq_time"]),
+        "qc_flag": r["qc_flag"],
+        "metrics": metrics,
+    }
+
+
+def point_to_json(r: Any) -> dict:
+    def f(x):
+        return None if x is None else round(float(x), 3)
+
+    return {"t": _iso(r["t"]), "v": f(r["v"]), "mean": f(r["mean"]), "std": f(r["std"]), "p05": f(r["p05"]),
+            "p95": f(r["p95"]), "n": r["n"]}
+
+
+def _iso(t: datetime | None) -> str | None:
+    return None if t is None else t.isoformat().replace("+00:00", "Z")

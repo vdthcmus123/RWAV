@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+/* Bảng màu nền "trung tâm điều hành" (dark mặc định) */
+@theme {
+  --color-ink-950: #0b0f17;
+  --color-ink-900: #111827;
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-ink-950);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Popup MapLibre theo theme tối */
+.rwav-popup .maplibregl-popup-content {
+  background: #0f172a;
+  color: #e2e8f0;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+.rwav-popup .maplibregl-popup-tip {
+  border-top-color: #0f172a;
+  border-bottom-color: #0f172a;
+}
+.rwav-popup .swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+}
+
+/* Nhãn quần đảo */
+.island-label {
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px #000, 0 0 6px #000;
+  pointer-events: none;
+}
+
+.maplibregl-ctrl-attrib {
+  font-size: 10px;
+}

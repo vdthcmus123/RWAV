@@ -11,7 +11,8 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 | **Tuần 3:** EDA (4 notebook, ~45 biểu đồ) + `insight_facts` | ✅ code xong, chạy lại khi dữ liệu đủ |
 | **Tuần 4:** `ingestor` realtime, `db-sink`, `simulator` | ✅ code xong |
 | **Tuần 5:** `qc-processor` (6 kiểm tra), DLQ, VN_AQI giờ (NowCast) | ✅ code xong |
-| Tuần 6: FastAPI (stations, latest, timeseries, WebSocket) + khung React + bản đồ live | ⏭ tiếp theo |
+| **Tuần 6:** FastAPI (REST + WebSocket) + React: bản đồ realtime, panel trạm có dải khí hậu nền | ✅ code xong |
+| Tuần 7: `anomaly-processor` (D1, D2, D3, D8) + topic `anomalies` | ⏭ tiếp theo |
 
 ## Yêu cầu
 
@@ -202,6 +203,47 @@ python scripts/check_pipeline.py --hours 1
   - OpenAQ trả nồng độ trực tiếp nhưng cần API key.
   - Khi có token hoặc key, thêm các trạm này vào `stations.csv` với `kind = aqi_station`.
 
+## Tuần 6: API và giao diện bản đồ realtime
+
+```
+clean.observations ──► api (cầu Kafka → Redis pub/sub) ──► WebSocket /ws/live ──► React (bản đồ cập nhật live)
+TimescaleDB ─────────► api REST (/api/...) ───────────────────────────────────► snapshot, chuỗi thời gian
+```
+
+**1. Chạy API** (cùng các service khác):
+```powershell
+docker compose up -d --build
+start http://localhost:8000/docs          # tài liệu API tương tác (Swagger)
+```
+
+**2. Chạy giao diện**. Cần cài **Node.js 22 LTS** trước (https://nodejs.org):
+```powershell
+cd web
+npm install                               # lần đầu, khoảng 1–2 phút
+npm run dev                               # mở http://localhost:5173
+```
+Nếu cổng 8000 đã bị chương trình khác chiếm, thêm `API_PORT=8001` vào `.env` và tạo `web/.env.local` chứa `RWAV_API=http://localhost:8001`.
+
+Bật thêm simulator nếu muốn thấy bản đồ cập nhật mỗi 10 giây: `docker compose --profile sim up -d simulator`, rồi chọn **Giả lập** ở góc phải.
+
+| Endpoint | Mô tả |
+|---|---|
+| `GET /api/health` | Trạng thái DB, Redis và số client WebSocket |
+| `GET /api/stations` | 66 điểm (cache 5 phút) |
+| `GET /api/observations/latest?source=open_meteo` | Giá trị mới nhất mỗi trạm. Thời tiết và bụi được lấy riêng rồi ghép lại, kèm `precip_1h` (cache 30 s) |
+| `GET /api/stations/{id}/timeseries?metric=&source=&hours=72&bucket=hour` | Chuỗi `raw` / `hour` / `day`, kèm khí hậu nền **mean, std, p05, p95 theo đúng tháng và giờ Việt Nam** của từng điểm |
+| `GET /api/system/summary` | Số bản ghi theo nguồn trong 1 giờ qua |
+| `WS /ws/live?source=open_meteo\|simulator\|all` | Message `{"type": "observation" \| "system", "ts", "data"}` (mục 11.2). Heartbeat mỗi 15 s |
+
+**Giao diện (`web/`)**: React 19, Vite, TypeScript, Tailwind v4, MapLibre GL, TanStack Query, Zustand, ECharts.
+
+- **Bản đồ:** tô màu theo biến đang chọn (nhiệt độ, AQI, mưa 1 giờ, gió giật, độ ẩm, PM2.5, áp suất, gió). Điểm vừa nhận dữ liệu sẽ sáng lên trong 4 giây. Rê chuột để xem giá trị, bấm để mở panel. Luôn hiển thị nhãn **QĐ. Hoàng Sa** và **QĐ. Trường Sa (Việt Nam)**.
+- **Thanh KPI:** số điểm có số liệu (và số điểm có cờ QC), nơi nóng nhất, AQI cao nhất. Bấm vào để chuyển tới trạm đó.
+- **Panel trạm:** giá trị hiện tại của 8 biến, cùng biểu đồ 72 giờ. Biểu đồ có **dải khí hậu nền p05–p95** và đường trung bình nền, nên nhìn là biết lúc nào giá trị bất thường so với chính nơi đó, thời điểm đó.
+- **Thang màu và định dạng:** dùng chung với notebook EDA; AQI theo bảng màu VN_AQI chính thức. Số theo kiểu Việt Nam (`1.234,5`), giờ theo múi Asia/Ho_Chi_Minh.
+- **Bản đồ nền:** OpenFreeMap "dark" (dữ liệu © OpenStreetMap), miễn phí, không cần API key. Nếu không tải được, bản đồ chuyển sang nền tối trơn.
+- **Lệnh kiểm tra:** `npm test` chạy unit test (logic màu và trạng thái realtime). `npm run build` kiểm tra kiểu TypeScript rồi build bản production.
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |
@@ -238,7 +280,9 @@ RWAV/
 │   ├── ingestor/                # Open-Meteo realtime -> raw.weather, raw.aqi
 │   ├── qc_processor/            # 6 kiểm tra QC + VN_AQI NowCast -> clean.observations | dlq
 │   ├── db_sink/                 # clean.observations -> observations (COPY + upsert)
+│   ├── api/                     # FastAPI: REST + WebSocket (cầu Kafka -> Redis)
 │   └── simulator/               # dữ liệu giả lập theo climatology
+├── web/                         # React + MapLibre (npm run dev -> http://localhost:5173)
 ├── docker/python-service.Dockerfile
 ├── scripts/
 │   ├── kafka/create_topics.sh

@@ -1,6 +1,6 @@
 # RWAV — hạ tầng phát triển (Giai đoạn 1)
 # Chạy:  docker compose up -d
-# Tuần 4–5: ingestor, qc-processor, db-sink (tự chạy) và simulator (profile "sim").
+# Tuần 4–6: ingestor, qc-processor, db-sink, api (tự chạy) và simulator (profile "sim").
 
 name: rwav
 
@@ -168,6 +168,33 @@ services:
       <<: *app-env
       SERVICE_NAME: qc-processor
       QC_OFFSET_RESET: ${QC_OFFSET_RESET:-latest}
+
+  api:
+    <<: [*restart, *app]
+    container_name: rwav-api
+    command: ["python", "-m", "services.api"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      <<: *app-env
+      SERVICE_NAME: api
+      API_BRIDGE: "1"          # tiến trình này đọc Kafka và phát lên Redis cho WebSocket
+      API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   simulator:
     <<: [*restart, *app]
