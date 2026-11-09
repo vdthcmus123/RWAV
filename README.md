@@ -8,7 +8,7 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 |---|---|
 | **Tuần 1:** hạ tầng Docker, schema DB, danh sách điểm, `libs/common` | ✅ xong |
 | **Tuần 2:** backfill ERA5 1995–2024 + CAMS, tính climatology | 🔄 code xong, đang tải dữ liệu (~4 ngày) |
-| Tuần 3: EDA + `insight_facts` | ⏭ tiếp theo (làm song song khi đang tải) |
+| **Tuần 3:** EDA (4 notebook, ~45 biểu đồ) + `insight_facts` | ✅ code xong, chạy lại khi dữ liệu đủ |
 
 ## Yêu cầu
 
@@ -100,6 +100,31 @@ Script chạy lại được bất cứ lúc nào: dữ liệu mới sẽ ghi đ
 > - ERA5 có độ phân giải khoảng 25 km, nên thường nóng hơn thực tế ở vùng núi (Sa Pa, Đà Lạt) và làm mượt mưa cực trị. Khi so dữ liệu live (mô hình dự báo) với climatology ERA5 sẽ có sai lệch hệ thống, cần nêu trong phần hạn chế hoặc hiệu chỉnh bias ở tuần 7.
 > - Giấy phép dữ liệu là CC BY 4.0, nên phải ghi nguồn: *Weather data by Open-Meteo.com (ERA5, Copernicus/ECMWF); air quality: CAMS.*
 
+## Tuần 3: EDA và `insight_facts`
+
+```powershell
+pip install -r requirements-dev.txt
+jupyter lab notebooks/                 # chạy lần lượt 01 → 04 (Run All)
+python scripts/load_insight_facts.py   # nạp phát hiện vào bảng insight_facts
+```
+
+| Notebook | Nội dung chính | Số hình |
+|---|---|---|
+| `01_eda_temperature` | bản đồ mùa, chu kỳ năm 8 vùng, vĩ độ & độ cao, tháng × giờ, ridgeline, nắng nóng & gió Lào, rét đậm/rét hại, warming stripes, xu hướng Sen–Mann-Kendall, kỷ lục | 13 |
+| `02_eda_precipitation` | mùa mưa/khô, lịch mùa mưa từng điểm, chu kỳ mưa trong ngày, tần suất vs cường độ, mưa lớn theo tuần 10 ngày, GEV & mức lặp lại, biến động năm, hoa gió mùa, gió giật, **case study bão Yagi** | 13 |
+| `03_eda_air_quality` | PM2.5 theo mùa, lịch ô nhiễm, **lịch VN_AQI** từng ngày, chu kỳ ngày, vượt QCVN/WHO, tác động của gió/mưa/độ ẩm/nghịch nhiệt, tương quan, đợt ô nhiễm kéo dài | 9 |
+| `04_climatology` | biểu đồ quạt khí hậu nền, σ theo tháng × giờ, năm 2024 trên nền khí hậu, kiểm tra phân phối z-score, chọn ngưỡng detector | 5 |
+
+- **Chạy được với dữ liệu chưa đủ:** lần chạy đầu, `build_cache` tổng hợp dữ liệu giờ thành bảng ngày / tháng-giờ / hoa gió trong `data/eda/` (vài phút), các lần sau chỉ xử lý trạm có file mới. Các phần cần chuỗi dài (xu hướng, GEV) tự bỏ qua nếu dưới 10 năm.
+- **Hình cho báo cáo:** mỗi hình được lưu PNG 200 dpi vào `docs/figures/<notebook>/`.
+- **`insight_facts`:** mỗi phát hiện là một câu tiếng Việt **sinh từ số liệu vừa tính** (không gõ tay con số), kèm `metrics` để hậu kiểm. Các câu được lưu vào `data/insight_facts/<notebook>.json`; chạy lại notebook rồi chạy lại script là cập nhật, không sinh bản trùng.
+- **Phong cách hình:** thống nhất trong `notebooks/rwav_eda/theme.py`.
+  - Màu theo vai trò của dữ liệu: 3 miền dùng 3 màu cố định, đã kiểm tra phân biệt được với người mù màu.
+  - Thang một tông màu cho độ lớn, thang xanh–đỏ cho dị thường, bảng màu VN_AQI chính thức cho AQI.
+  - Không dùng trục kép. Tiêu đề phụ thuộc số liệu được tính từ dữ liệu.
+- **Bản đồ:** đường biên lấy từ Natural Earth, tải một lần về `data/geo/`. Bản đồ luôn thể hiện **QĐ. Hoàng Sa** và ô phụ **QĐ. Trường Sa**.
+- **Dữ liệu giả lập:** `tests/fixtures/synthetic_history.py` sinh dữ liệu giả lập **chỉ để test** pipeline vẽ; không dùng cho phân tích.
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |
@@ -135,7 +160,8 @@ RWAV/
 │   ├── kafka/create_topics.sh
 │   ├── smoke_test.py
 │   ├── backfill_history.py      # tải ERA5 + CAMS, resume được
-│   └── build_climatology.py
+│   ├── build_climatology.py
+│   └── load_insight_facts.py
 └── tests/unit/
 ```
 
