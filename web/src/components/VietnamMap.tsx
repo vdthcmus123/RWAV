@@ -98,10 +98,8 @@ function MapInner({ stations, geo }: { stations: Station[]; geo: VnGeo }) {
       maxZoom: 10,
     });
     map.touchZoomRotate.disableRotation();
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
-    map.addControl(new maplibregl.AttributionControl({
-      compact: true, customAttribution: "Ranh giới 34 tỉnh: Nguyễn Duy Liêm (2025) · Số liệu: Open-Meteo",
-    }), "bottom-right");
+    // Không có nút +/- và biểu tượng (i): phóng to/thu nhỏ bằng con lăn chuột, kéo để di chuyển.
+    // Nguồn ranh giới tỉnh và số liệu được ghi trong README.
     mapRef.current = map;
 
     map.on("load", () => {
