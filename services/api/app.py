@@ -12,6 +12,7 @@
   GET  /api/alerts?source=&status=active|resolved|all&hours=168&region=
   GET  /api/alerts/rules
   GET  /api/alerts/{alert_id}
+  GET  /api/eval/detectors
   GET  /api/system/summary
   WS   /ws/live?source=open_meteo|simulator|all
 
@@ -271,6 +272,40 @@ async def alert_detail(alert_id: uuid.UUID):
             raise HTTPException(404, "Không có cảnh báo này")
         hist = await conn.fetch(q.SQL_ALERT_HISTORY, alert_id)
     return {**q.alert_row_to_json(row), "history": [q.history_row_to_json(h) for h in hist]}
+
+
+DETECTORS_PATH = Path(os.environ.get("ANOMALY_DETECTORS_PATH")
+                      or Path(__file__).resolve().parents[2] / "config" / "detectors.yaml")
+
+
+@app.get("/api/eval/detectors", tags=["anomalies"])
+async def detector_evaluation():
+    """Bảng so sánh detector: lượt đánh giá offline mới nhất (validation + test) và lượt online mới nhất."""
+    import asyncpg
+    import yaml
+
+    out: dict = {"offline": None, "online": None, "config": None}
+    with contextlib.suppress(OSError, yaml.YAMLError):
+        cfg = yaml.safe_load(DETECTORS_PATH.read_text(encoding="utf-8")) or {}
+        out["config"] = {"mode": cfg.get("mode"), "ensemble": cfg.get("ensemble")}
+    try:
+        async with app.state.pool.acquire() as conn:
+            rows = await conn.fetch(q.SQL_EVAL_OFFLINE)
+            online = await conn.fetchrow(q.SQL_EVAL_ONLINE)
+    except asyncpg.exceptions.UndefinedTableError:
+        return out
+    if rows:
+        meta = next((json.loads(r["meta"]) for r in rows if r["split"] == "test" and r["meta"]), {})
+        out["offline"] = {"run_id": rows[0]["run_id"], "created_at": rows[0]["created_at"].isoformat(),
+                          "meta": meta, "validation": [], "test": []}
+        for r in rows:
+            out["offline"][r["split"]].append({"detector": r["detector"], "label": r["label"],
+                                               "metrics": json.loads(r["metrics"])})
+    if online:
+        out["online"] = {"run_id": online["run_id"], "created_at": online["created_at"].isoformat(),
+                         "label": online["label"], "metrics": json.loads(online["metrics"]),
+                         "meta": json.loads(online["meta"] or "{}")}
+    return out
 
 
 @app.get("/api/system/summary", tags=["system"])

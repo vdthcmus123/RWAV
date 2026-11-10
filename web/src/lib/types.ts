@@ -169,6 +169,52 @@ export interface AnomalySummary {
   groups: { metric: string; anomaly_type: AnomalyType; n: number; stations: number; max_score: number }[];
 }
 
+// ---- Đánh giá detector (tuần 9)
+export type DetectorKey = "d1" | "d2" | "d3" | "d4" | "d6" | "d7" | "d8" | "rules" | "ensemble" | "pipeline";
+export type InjectedType = "spike" | "level_shift" | "drift" | "stuck" | "persistent";
+
+export interface DetectorMetrics {
+  precision?: number;
+  recall?: number;
+  f1?: number;
+  event_precision: number;
+  event_recall: number;
+  event_f1: number;
+  delay_h?: number | null;
+  delay_min?: number | null;
+  fp_per_station_day: number | null;
+  alarms: number;
+  false_alarms: number;
+  events: number;
+  events_detected?: number;
+  recall_by_type: Partial<Record<InjectedType, number | null>>;
+  recall_qc_by_type?: Partial<Record<InjectedType, number | null>>;
+  recall_with_qc?: number;
+  throughput?: number | null;
+}
+
+export interface DetectorRow {
+  detector: DetectorKey;
+  label: string;
+  metrics: DetectorMetrics;
+}
+
+export interface DetectorEvalResponse {
+  offline: null | {
+    run_id: string;
+    created_at: string;
+    meta: {
+      val_year?: number; test_year?: number; stations?: string[]; labels_test?: number; label_counts?: Record<string, number>;
+      records_test?: number; every_days?: number; thresholds?: Record<string, number>; throughput?: Record<string, number>;
+      ensemble?: { weights: Record<string, number>; vote: number };
+    };
+    validation: DetectorRow[];
+    test: DetectorRow[];
+  };
+  online: null | { run_id: string; created_at: string; label: string; metrics: DetectorMetrics; meta: { hours?: number; stations?: number } };
+  config: null | { mode?: string; ensemble?: { weights?: Record<string, number>; vote?: number } };
+}
+
 export type Severity = "info" | "low" | "medium" | "high" | "extreme";
 export type AlertStatus = "open" | "escalated" | "resolved";
 export type HazardType = "heat" | "cold" | "heavy_rain" | "strong_wind" | "air_quality" | "storm" | "anomaly";

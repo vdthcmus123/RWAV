@@ -1,6 +1,6 @@
 import type { FeatureCollection, MultiLineString, MultiPolygon } from "geojson";
 import type {
-  AlertDetail, AlertItem, HazardRules, AnomalyHeatmap, AnomalyList, AnomalySummary, ForecastResponse, HealthResponse, LatestResponse, NationalResponse, SeriesResponse, Station, SummaryResponse,
+  AlertDetail, AlertItem, DetectorEvalResponse, HazardRules, AnomalyHeatmap, AnomalyList, AnomalySummary, ForecastResponse, HealthResponse, LatestResponse, NationalResponse, SeriesResponse, Station, SummaryResponse,
 } from "./types";
 
 async function getJSON<T>(url: string): Promise<T> {
@@ -38,6 +38,7 @@ export const api = {
   alertRules: () => getJSON<HazardRules>("/api/alerts/rules"),
   anomalyHeatmap: (source: string, hours = 72) => getJSON<AnomalyHeatmap>(`/api/anomalies/heatmap?source=${source}&hours=${hours}`),
   anomalySummary: (source: string, hours = 24) => getJSON<AnomalySummary>(`/api/anomalies/summary?source=${source}&hours=${hours}`),
+  detectorEval: () => getJSON<DetectorEvalResponse>("/api/eval/detectors"),
   health: () => getJSON<HealthResponse>("/api/health"),
   geo: () => getJSON<VnGeo>("/geo/vn34.json"),
 };

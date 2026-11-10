@@ -1,13 +1,16 @@
 """Mô hình sinh dữ liệu giả lập "bình thường" theo khí hậu nền.
 
 value(t) = mean[trạm, biến, tháng, giờ VN] + z(t) · std[...]
-z(t)     = φ·z(t−1) + √(1−φ²)·ε,   ε ~ N(0, 1)      (AR(1): chuỗi trơn, phân phối biên chuẩn tắc)
+z(t)     = √ρ · z_vùng(t) + √(1−ρ) · z_trạm(t)   (tương quan không gian: các trạm cùng vùng đi cùng nhau, ρ theo biến)
+mỗi z_* = u lọc thông thấp (τ 20 phút) của u(t) = φ·u(t−1) + √(1−φ²)·ε    (OU nhớ ~3 giờ), chuẩn hoá về N(0, 1)
 
-φ được chọn theo bước thời gian để độ "nhớ" ~ vài giờ bất kể chu kỳ phát (5 s hay 15 phút).
+Lọc thông thấp làm đường đi trơn ở thang phút như thời tiết thật (OU thuần "gồ ghề": ở bước 10 giây nó cắt
+ngưỡng 3σ liên tục, sinh bất thường giả). φ, hệ số lọc theo bước thời gian nên hành vi giống nhau dù phát
+mỗi 5 giây hay 15 phút.
 Mưa: xác suất có mưa và lượng mưa suy từ trung bình mưa giờ của climatology, quy đổi về độ dài bước.
 Chưa có climatology -> dùng mô hình tham số đơn giản theo vĩ độ/độ cao (đủ để chạy thử pipeline).
 
-Tuần 9 sẽ bổ sung "kịch bản" chèn bất thường có nhãn (spike, drift, stuck, heatwave...).
+Tuần 9: Injector (scenarios.py) chèn bất thường có nhãn (spike, level_shift, drift, stuck, persistent).
 """
 
 from __future__ import annotations
@@ -25,6 +28,10 @@ WEATHER = ["temperature_2m", "relative_humidity_2m", "wind_speed_10m", "wind_gus
 AQ = ["pm2_5", "pm10"]
 VN = timedelta(hours=7)
 MEMORY_S = 3 * 3600  # thang thời gian tự tương quan của z
+SMOOTH_S = 20 * 60   # hằng số thời gian lọc thông thấp
+# tỉ lệ phương sai dùng chung trong vùng (áp suất là hệ quy mô lớn nên gần như cùng nhịp; gió giật cục bộ hơn)
+RHO_REGION = {"surface_pressure": 0.95, "temperature_2m": 0.8, "relative_humidity_2m": 0.75, "wind_speed_10m": 0.6,
+              "wind_gusts_10m": 0.5, "pm2_5": 0.8, "pm10": 0.8, "precipitation": 0.6}
 
 
 @dataclass
@@ -69,31 +76,56 @@ def fallback(st: Station, metric: str, month: int, hour: int) -> tuple[float, fl
 
 class Simulator:
     def __init__(self, stations: list[Station], clim: ClimLookup | None = None, interval_s: float = 10.0,
-                 seed: int | None = None) -> None:
+                 seed: int | None = None, injector=None) -> None:
+        self.injector = injector
         self.stations = stations
         self.clim = clim or ClimLookup()
         self.interval_s = interval_s
         self.rng = np.random.default_rng(seed)
         self.phi = math.exp(-interval_s / MEMORY_S)
-        self.z = {(s.station_id, m): float(self.rng.normal()) for s in stations
-                  for m in [*WEATHER, *AQ, "precipitation"]}
+        self.alpha = 1 - math.exp(-interval_s / SMOOTH_S)
+        a, b = 1 / MEMORY_S, 1 / SMOOTH_S
+        self.gain = 1 / math.sqrt(b / (a + b))          # phương sai của OU sau lọc = b/(a+b)
+        keys = [(s.station_id, m) for s in stations for m in [*WEATHER, *AQ, "precipitation"]]
+        metrics = [*WEATHER, *AQ, "precipitation"]
+        keys += [("region:" + r, m) for r in {s.region_code for s in stations} for m in metrics]
+        self.u = {k: float(self.rng.normal()) for k in keys}
+        self.z = dict(self.u)
+        self.region_of = {s.station_id: "region:" + s.region_code for s in stations}
+        self.n = 0
+        self.advanced: dict = {}
         self.wdir = {s.station_id: float(self.rng.uniform(0, 360)) for s in stations}
 
     def _base(self, st: Station, metric: str, month: int, hour: int) -> tuple[float, float]:
         got = self.clim.get(st.station_id, metric, month, hour)
         return got if got is not None else fallback(st, metric, month, hour)
 
+    def _advance(self, key) -> float:
+        if self.advanced.get(key) == self.n:            # mỗi bước chỉ tiến một lần (thành phần vùng dùng chung)
+            return self.z[key] * self.gain
+        self.advanced[key] = self.n
+        self.u[key] = self.phi * self.u[key] + math.sqrt(1 - self.phi**2) * float(self.rng.normal())
+        self.z[key] += self.alpha * (self.u[key] - self.z[key])
+        return self.z[key] * self.gain
+
     def _next_z(self, key) -> float:
-        z = self.phi * self.z[key] + math.sqrt(1 - self.phi**2) * float(self.rng.normal())
-        self.z[key] = z
-        return z
+        sid, metric = key
+        reg = self._advance((self.region_of[sid], metric))
+        rho = RHO_REGION.get(metric, 0.7)
+        return math.sqrt(rho) * reg + math.sqrt(1 - rho) * self._advance(key)
 
     def step(self, now: datetime) -> tuple[list[Observation], list[Observation]]:
         """Sinh một bước cho mọi trạm. `now` phải có múi giờ (UTC)."""
         local = now + VN
         month, hour = local.month, local.hour
         weather, aq = [], []
+        self.n += 1
+        if self.injector is not None:
+            self.injector.plan(now)
         for st in self.stations:
+            def clim_std(m: str, st=st) -> float:
+                return self._base(st, m, month, hour)[1]
+
             vals: dict[str, float | None] = {}
             for m in WEATHER:
                 mean, std = self._base(st, m, month, hour)
@@ -114,6 +146,8 @@ class Simulator:
             vals["precipitation"] = (round(p_mean / p_wet * frac * float(self.rng.gamma(2.0, 0.5)), 3)
                                      if wet and p_mean > 0 else 0.0)
             vals = {k: (v if k == "precipitation" else round(v, 2)) for k, v in vals.items()}
+            if self.injector is not None:
+                self.injector.apply(st.station_id, vals, now, clim_std)
             weather.append(Observation(station_id=st.station_id, source="simulator", event_time=now, lat=st.lat,
                                        lon=st.lon, metrics=vals))
             # Bụi phân phối log-chuẩn (lệch phải, luôn dương) với cùng trung bình và độ lệch chuẩn
@@ -124,6 +158,8 @@ class Simulator:
                 sigma = math.sqrt(math.log(1 + (std / mean) ** 2))
                 mu = math.log(mean) - sigma**2 / 2
                 pm[m] = round(max(1.0, math.exp(mu + sigma * self._next_z((st.station_id, m)))), 1)
+            if self.injector is not None:
+                self.injector.apply(st.station_id, pm, now, clim_std)
             pm["pm10"] = max(pm["pm10"], pm["pm2_5"])
             aq.append(Observation(station_id=st.station_id, source="simulator", event_time=now, lat=st.lat,
                                   lon=st.lon, metrics=pm))

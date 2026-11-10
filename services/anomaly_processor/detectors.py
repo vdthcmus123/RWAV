@@ -1,4 +1,4 @@
-"""Phát hiện bất thường thống kê — tầng 2 của mục 8 RWAV.md (logic thuần, không Kafka/DB -> test được).
+"""Phát hiện bất thường — tầng 2 của mục 8 RWAV.md (logic thuần, không Kafka/DB -> test được).
 
 | #  | Detector            | Điều kiện                                                  | Điểm (score)          |
 |----|---------------------|------------------------------------------------------------|-----------------------|
@@ -6,14 +6,19 @@
 | D2 | Climatology z-score | z = (x − mean[tháng, giờ]) / max(std, sàn); |z| > 3          | |z|                   |
 | D3 | Percentile          | x > p99 hoặc x < p01 của khí hậu nền (cùng tháng, giờ)      | vượt × (p99 − p50)    |
 | D8 | Bất thường kéo dài  | z trung bình theo giờ cùng dấu, |z| > 2, liên tục ≥ N giờ   | số giờ                |
+| D4 | EWMA + CUSUM        | trên z trừ nền chậm 7 ngày (ml.py)                          | ≥ 1 là vượt           |
+| D6 | Half-Space Trees    | mô hình online trên 5 đặc trưng (ml.py)                     | 0–1                   |
+| D7 | Isolation Forest    | huấn luyện offline, chấm online bằng numpy (ml.py)          | phân vị 0–1           |
 
-Quyết định (tuần 7; ensemble có trọng số làm ở tuần 9):
-    bất thường  ⇔  D1  ∨  D8  ∨  (D2 ∧ D3 ở ≥ 2 bản ghi liên tiếp)  ∨  |z| ≥ 4 (chỉ biến gần chuẩn)
-D2 và D3 cùng đồng ý giúp loại bớt báo động giả khi phân phối lệch; yêu cầu lặp lại 2 lần loại nhiễu đơn lẻ
-(D3 theo định nghĩa vượt p99 ở 1% số giờ); |z| ≥ 4 là "một detector có điểm rất cao".
+Hai chế độ quyết định (config/detectors.yaml, `mode`):
+  rules     (tuần 7)  bất thường ⇔ D1 ∨ D8 ∨ (D2 ∧ D3 ở ≥ 2 bản ghi liên tiếp) ∨ |z| ≥ 4 (chỉ biến gần chuẩn)
+  ensemble  (tuần 9)  tổng phiếu có trọng số của D1, D2, D3, D4, D6, D7, D8 ≥ ngưỡng, hoặc một detector rất mạnh
+                      (D1, |z| ≥ 4, D4/D6/D7 vượt ngưỡng cao). Trọng số và ngưỡng chọn bằng thực nghiệm
+                      (scripts/evaluate_detectors.py). D4/D6/D7 luôn được tính và ghi vào `detectors`.
 
-Phân loại (mục 8.3): `persistent` nếu D8; `level_shift` nếu đã ≥ 3 bản ghi liên tiếp bất thường cùng dấu;
-còn lại `spike`. Chống lặp: cùng (nguồn, trạm, biến, loại, dấu) chỉ phát lại sau COOLDOWN hoặc khi độ lệch
+Phân loại (mục 8.3): `persistent` nếu D8; `drift` nếu D4 báo mà |z| còn dưới ngưỡng (trôi dần);
+`level_shift` nếu đã ≥ 3 bản ghi liên tiếp bất thường cùng dấu; còn lại `spike`.
+Chống lặp: cùng (nguồn, trạm, biến, loại, dấu) chỉ phát lại sau COOLDOWN hoặc khi độ lệch
 tăng thêm ≥ 1 đơn vị z; `persistent` phát ở mốc N, 2N, 3N… giờ.
 
 Giữ an toàn trước dữ liệu lỗi: biến bị QC gắn lý do (range/spike/stuck/spatial) thì bỏ qua — tầng 1 (QC)
@@ -28,6 +33,20 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from rwav_common.schemas import AnomalyEvent, Observation
+from services.anomaly_processor.ml import (
+    FEATURES,
+    D4Config,
+    D4State,
+    EnsembleConfig,
+    FeatureBuilder,
+    HalfSpaceTrees,
+    HSTConfig,
+    IForestScorer,
+    d4_sign,
+    d4_update,
+    d7_vector,
+    ensemble_decide,
+)
 
 VN_OFFSET = timedelta(hours=7)
 NAMESPACE = uuid.UUID("6f1c2a52-6d3e-4f0e-9f8e-52a7a1e0b7a1")
@@ -66,7 +85,12 @@ class Config:
     min_samples: int = 20          # số mẫu tối thiểu của ô khí hậu nền (tháng, giờ)
     cooldown: timedelta = timedelta(hours=1)
     level_shift_count: int = 3
-    confirm_count: int = 2         # số bản ghi liên tiếp cần cho D2 ∧ D3
+    confirm_count: int = 2         # số bản ghi liên tiếp cần cho D2 ∧ D3 (chế độ rules)
+    mode: str = "rules"            # "rules" | "ensemble"
+    ml: bool = True                # tính D4, D6
+    d4: D4Config = field(default_factory=D4Config)
+    hst: HSTConfig = field(default_factory=HSTConfig)
+    ensemble: EnsembleConfig = field(default_factory=EnsembleConfig)
 
 
 @dataclass(frozen=True)
@@ -115,6 +139,14 @@ class Detection:
     d1: float | None = None          # tỉ lệ so với ngưỡng (≥ 1 là vượt)
     d3: float | None = None          # vượt percentile bao nhiêu lần (p99−p50); > 0 là vượt
     persist_h: int = 0
+    d4: float | None = None          # điểm EWMA/CUSUM (≥ 1 là vượt)
+    d4_sign: int = 0
+    d6: float | None = None          # điểm Half-Space Trees 0–1
+    d7: float | None = None          # điểm Isolation Forest (phân vị 0–1), khi có mô hình
+    features: object = None          # vector đặc trưng (numpy) khi có z
+    point_rules: bool = False        # quyết định theo chế độ rules
+    point_ensemble: bool = False     # quyết định theo ensemble
+    metric: str = ""
 
     def sign(self) -> int:
         if self.z is not None and self.z != 0:
@@ -203,21 +235,62 @@ class _KeyState:
     track: _HourTrack = field(default_factory=_HourTrack)
     run: int = 0                     # số bản ghi liên tiếp bất thường (D2/D3/D1)
     run_sign: int = 0
+    d4: D4State = field(default_factory=D4State)
     last_emit: dict[tuple[str, int], tuple[datetime, float]] = field(default_factory=dict)
 
 
 class AnomalyEngine:
     """Giữ trạng thái theo (nguồn, trạm, biến) và trả về các AnomalyEvent cần phát cho một Observation."""
 
-    def __init__(self, clim: Climatology, cfg: Config | None = None) -> None:
+    def __init__(self, clim: Climatology, cfg: Config | None = None,
+                 neighbors: dict[str, list[str]] | None = None, record: bool = False,
+                 iforest: IForestScorer | None = None) -> None:
         self.clim = clim
         self.cfg = cfg or Config()
         self.state: dict[tuple[str, str, str], _KeyState] = {}
+        self.features = FeatureBuilder(neighbors)
+        self.hst: dict[tuple[str, str], HalfSpaceTrees] = {}
+        self.iforest = iforest             # D7, nạp từ data/models/iforest.npz nếu có
+        self.record = record               # giữ chi tiết từng biến (dùng cho đánh giá)
+        self.details: list[Detection] = []
+
+    def _ml(self, obs: Observation, metric: str, det: Detection, st: _KeyState) -> None:
+        if det.z is None or not self.cfg.ml:
+            return
+        x = self.features.build(obs.source, obs.station_id, metric, obs.event_time, det.z)
+        det.features = x
+        det.d4 = d4_update(st.d4, obs.event_time, det.z, self.cfg.d4)
+        det.d4_sign = d4_sign(st.d4)
+        model = self.hst.get((obs.source, metric))
+        if model is None:
+            model = self.hst[(obs.source, metric)] = HalfSpaceTrees(len(FEATURES), self.cfg.hst)
+        det.d6 = model.score_learn(x)
+        if self.iforest is not None and metric in self.iforest:
+            det.d7 = self.iforest.score(metric, d7_vector(x, obs.event_time))
+
+    def _ensemble(self, metric: str, det: Detection, use_d8: bool = True) -> bool:
+        c, e = self.cfg, self.cfg.ensemble
+        z = det.z
+        flags = {
+            "d1": bool(det.d1),
+            "d2": z is not None and abs(z) > c.z_threshold,
+            "d3": (det.d3 or 0) > 0,
+            "d4": (det.d4 or 0) >= e.d4_threshold,
+            "d6": (det.d6 or 0) >= e.d6_threshold,
+            "d7": (det.d7 or 0) >= e.d7_threshold,
+            "d8": use_d8 and det.persist_h >= c.persist_hours,
+        }
+        strong = (flags["d1"] or (e.d8_strong and flags["d8"]) or (det.d4 or 0) >= e.d4_strong
+                  or (det.d6 or 0) >= e.d6_strong or (det.d7 or 0) >= e.d7_strong
+                  or (z is not None and abs(z) >= e.z_strong and RULES[metric].sides == "both"))
+        return ensemble_decide(flags, strong, e)
 
     def process(self, obs: Observation) -> list[AnomalyEvent]:
         out: list[AnomalyEvent] = []
         bad_metrics = {r.split(":", 1)[1] for r in obs.qc_reasons if ":" in r}
         hour = int(obs.event_time.timestamp() // 3600)
+        if self.record:
+            self.details = []
         for metric, value in obs.metrics.items():
             if metric not in RULES or value is None or not math.isfinite(value) or metric in bad_metrics:
                 continue
@@ -225,6 +298,7 @@ class AnomalyEngine:
             st = self.state.setdefault((obs.source, obs.station_id, metric), _KeyState())
             if det.z is not None:
                 det.persist_h = st.track.add(hour, det.z, self.cfg.persist_z)
+            self._ml(obs, metric, det, st)
 
             d2 = det.z is not None and abs(det.z) > self.cfg.z_threshold
             flagged = d2 and (det.d3 or 0) > 0
@@ -238,8 +312,18 @@ class AnomalyEngine:
                 st.run, st.run_sign = 0, 0
             # D2 ∧ D3 phải lặp lại ở ≥ 2 bản ghi liên tiếp (giảm báo động giả do nhiễu; hiện tượng thật kéo dài);
             # D1 hoặc |z| rất lớn thì phát ngay
-            point = bool(det.d1) or strong or (flagged and st.run >= self.cfg.confirm_count)
+            det.point_rules = bool(det.d1) or strong or (flagged and st.run >= self.cfg.confirm_count)
+            det.point_ensemble = self._ensemble(metric, det)
             persistent = det.persist_h >= self.cfg.persist_hours
+            if self.cfg.mode == "ensemble":
+                # D8 là một phiếu của ensemble (đánh giá theo điểm), nhưng sự kiện `persistent` phát theo
+                # nhánh riêng bên dưới -> sự kiện điểm chỉ xét các detector còn lại
+                point = det.point_ensemble and self._ensemble(metric, det, use_d8=False)
+            else:
+                point = det.point_rules
+            if self.record:
+                det.metric = metric
+                self.details.append(det)
             if persistent and not point:
                 sgn = st.track.sign()
 
@@ -250,7 +334,11 @@ class AnomalyEngine:
                     out.append(self._event(obs, metric, det, "persistent", sgn))
                     continue
             if point:
-                typ = "level_shift" if st.run >= self.cfg.level_shift_count else "spike"
+                drift = (det.d4 or 0) >= 1.0 and abs(det.z or 0) <= self.cfg.z_threshold and not det.d1
+                if drift:
+                    sgn = det.d4_sign or sgn
+                typ = ("drift" if drift else
+                       "level_shift" if st.run >= self.cfg.level_shift_count else "spike")
                 if self._cooldown_ok(st, typ, sgn, obs.event_time, self._strength(det)):
                     out.append(self._event(obs, metric, det, typ, sgn))
         return out
@@ -279,6 +367,12 @@ class AnomalyEngine:
             detectors["d3_excess"] = round(det.d3, 3)
         if det.persist_h:
             detectors["d8_hours"] = float(det.persist_h)
+        if det.d4 is not None:
+            detectors["d4_score"] = round(det.d4, 3)
+        if det.d6 is not None:
+            detectors["d6_score"] = round(det.d6, 3)
+        if det.d7 is not None:
+            detectors["d7_score"] = round(det.d7, 4)
         deviation = det.z if det.z is not None else sgn * (det.d1 or 0.0)
         aid = uuid.uuid5(NAMESPACE, f"{obs.source}|{obs.station_id}|{metric}|{obs.event_time.isoformat()}|{typ}")
         return AnomalyEvent(

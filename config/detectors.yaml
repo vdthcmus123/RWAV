@@ -1,0 +1,42 @@
+# Cấu hình detector của anomaly-processor (tuần 9). Sửa xong: docker compose restart anomaly-processor
+# Ngưỡng và trọng số ensemble chọn bằng thực nghiệm: python scripts/evaluate_detectors.py
+# (chọn trên năm validation để tối đa F1 theo sự kiện, báo cáo trên năm test; xem README "Tuần 9").
+
+mode: ensemble            # rules = quyết định tuần 7 (D1 ∨ D8 ∨ D2∧D3 ∨ |z|≥4) · ensemble = bỏ phiếu có trọng số
+
+statistical:              # D2, D3, D8
+  z_threshold: 3.0
+  z_strong: 4.0
+  persist_z: 2.0
+  persist_hours: 6
+  min_samples: 20
+  cooldown_minutes: 60
+
+d4:                       # EWMA + CUSUM trên z trừ nền chậm
+  slow_tau_h: 168
+  fast_tau_h: 3
+  ewma_limit: 1.6
+  cusum_k: 0.75
+  cusum_h: 10
+
+d6:                       # Half-Space Trees (online, một mô hình cho mỗi nguồn × biến)
+  n_trees: 25
+  height: 8
+  window: 1000
+  squash: 4.0
+  seed: 42
+
+d7:                       # Isolation Forest: huấn luyện offline, file do evaluate_detectors.py ghi ra
+  model_path: data/models/iforest.npz
+
+ensemble:                 # chọn trên năm validation 2023 (15 trạm, 1.084 nhãn) bằng scripts/evaluate_detectors.py
+  weights: {d1: 1.0, d2: 0.5, d3: 0.0, d4: 0.5, d6: 1.5, d7: 1.0, d8: 0.5}
+  vote: 2.0               # VD: D6 + D7 · D6 + D2 · D7 + D2 + D4 …
+  d4_threshold: 1.5       # phiếu D4
+  d6_threshold: 0.4       # phiếu D6
+  d7_threshold: 0.99      # phiếu D7 (lạ hơn 99 % số giờ huấn luyện)
+  z_strong: 99.0          # "một detector rất mạnh" đủ để báo; 99 = tắt (|z| lớn đã được D2 + D6/D7 bắt)
+  d4_strong: 99.0
+  d6_strong: 0.6
+  d7_strong: 0.999
+  d8_strong: false        # sự kiện `persistent` (D8) vẫn phát theo nhánh riêng

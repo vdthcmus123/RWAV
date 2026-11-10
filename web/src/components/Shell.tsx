@@ -26,7 +26,7 @@ export const NAV: NavItem[] = [
   { path: "/station", label: "Địa điểm", icon: "pin", group: "Theo dõi", title: "Chi tiết địa điểm", desc: "Chuỗi thời gian so với khí hậu nền (1995–2024)" },
   { path: "/compare", label: "So sánh", icon: "compare", group: "Theo dõi", title: "So sánh địa điểm", desc: "Đặt nhiều điểm cạnh nhau trên cùng một biến" },
   { path: "/forecast", label: "Dự báo", icon: "forecast", group: "Theo dõi", title: "Dự báo 7 ngày", desc: "Thời tiết và VN_AQI dự báo theo giờ (Open-Meteo, CAMS)" },
-  { path: "/anomalies", label: "Bất thường", icon: "anomaly", group: "Thông minh", title: "Anomaly Explorer", desc: "Bất thường so với khí hậu nền theo vị trí – mùa – giờ (D1, D2, D3, D8)" },
+  { path: "/anomalies", label: "Bất thường", icon: "anomaly", group: "Thông minh", title: "Anomaly Explorer", desc: "Bất thường so với khí hậu nền theo vị trí – mùa – giờ (D1–D8, ensemble) và bảng đánh giá detector" },
   { path: "/alerts", label: "Cảnh báo", icon: "alert", group: "Thông minh", title: "Cảnh báo", desc: "Cảnh báo nguy hiểm theo ngưỡng chính thức, vòng đời Mở → Leo thang → Kết thúc" },
   { path: "/analyst", label: "AI Analyst", icon: "ai", group: "Thông minh", title: "AI Analyst", desc: "Hỏi đáp tiếng Việt trên dữ liệu live, mọi con số có bằng chứng", soon: "T10" },
   { path: "/replay", label: "Replay & Giả lập", icon: "replay", group: "Thông minh", title: "Replay & Simulator", desc: "Phát lại sự kiện lịch sử và bơm bất thường có nhãn", soon: "T12" },

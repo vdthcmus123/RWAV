@@ -1,4 +1,4 @@
-// Anomaly Explorer: sự kiện bất thường từ anomaly-processor (D1, D2, D3, D8).
+// Anomaly Explorer: sự kiện bất thường từ anomaly-processor (D1–D4, D6–D8 + ensemble) và bảng đánh giá detector.
 import { useQuery } from "@tanstack/react-query";
 import type { EChartsOption } from "echarts";
 import { useMemo, useState } from "react";
@@ -12,14 +12,33 @@ import { axisBase, fmtFull, INK, legendBase, timeAxisLabel, tooltipBase } from "
 import { useStationIndex, useStations } from "../lib/hooks";
 import { fmtNumber, fmtTime } from "../lib/metrics";
 import { REGION_NAME, REGION_ORDER } from "../lib/regions";
-import { navigate } from "../lib/router";
+import { navigate, useRoute } from "../lib/router";
 import type { AnomalyItem, AnomalyType } from "../lib/types";
 import { useStore } from "../store";
+import { DetectorEval } from "./DetectorEval";
 
 const RANGES = [{ key: "24", label: "24 giờ" }, { key: "72", label: "3 ngày" }, { key: "168", label: "7 ngày" }];
-const TYPES: (AnomalyType | "all")[] = ["all", "spike", "level_shift", "persistent"];
+const TYPES: (AnomalyType | "all")[] = ["all", "spike", "level_shift", "drift", "persistent"];
 
 export function Anomalies() {
+  const { parts } = useRoute();
+  const tab = parts[1] === "eval" ? "eval" : "events";
+  return (
+    <div className="space-y-3 p-3">
+      <div className="flex items-center gap-1 border-b border-white/[0.06]">
+        {([["events", "Sự kiện", "/anomalies"], ["eval", "Đánh giá detector", "/anomalies/eval"]] as const).map(([k, label, to]) => (
+          <button key={k} onClick={() => navigate(to)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm transition ${tab === k ? "border-sky-400 text-slate-50" : "border-transparent text-slate-400 hover:text-slate-200"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "eval" ? <DetectorEval /> : <Explorer />}
+    </div>
+  );
+}
+
+function Explorer() {
   const source = useStore((s) => s.source);
   const live = useStore((s) => s.liveAnomalies);
   const idx = useStationIndex();
@@ -50,11 +69,11 @@ export function Anomalies() {
     const by = (t: AnomalyType) => filtered.filter((a) => a.anomaly_type === t).length;
     const strongest = filtered.reduce<AnomalyItem | null>((m, a) => (!m || (a.score ?? 0) > (m.score ?? 0) ? a : m), null);
     return { n: filtered.length, st: new Set(filtered.map((a) => a.station_id)).size, spike: by("spike"), shift: by("level_shift"),
-      pers: by("persistent"), up: filtered.filter((a) => a.deviation >= 0).length, strongest };
+      drift: by("drift"), pers: by("persistent"), up: filtered.filter((a) => a.deviation >= 0).length, strongest };
   }, [filtered]);
 
   return (
-    <div className="space-y-3 p-3">
+    <div className="space-y-3">
       <Panel bodyClass="flex flex-wrap items-center gap-3 pt-3.5">
         <Segmented label="Khoảng thời gian" value={hours} onChange={setHours} options={RANGES} />
         <select value={metric} onChange={(e) => setMetric(e.target.value)} aria-label="Biến"
@@ -69,7 +88,7 @@ export function Anomalies() {
           <option value="all">Mọi vùng</option>
           {REGION_ORDER.map((r) => <option key={r} value={r}>{REGION_NAME[r]}</option>)}
         </select>
-        <p className="ml-auto text-xs text-slate-500">D1 ngưỡng cố định · D2 z-score khí hậu nền · D3 percentile p01/p99 · D8 kéo dài ≥ 6 giờ</p>
+        <p className="ml-auto text-xs text-slate-500">D1 ngưỡng · D2 z-score · D3 percentile · D4 EWMA/CUSUM · D6 Half-Space Trees · D7 Isolation Forest · D8 kéo dài</p>
       </Panel>
 
       {list.isError ? <Panel><ErrorBox error={list.error} /></Panel> : list.isLoading ? <Skeleton className="h-64" /> : (
@@ -78,7 +97,7 @@ export function Anomalies() {
             <Kpi label="Sự kiện" value={fmtNumber(kpi.n, 0)} sub={`${kpi.st} điểm có bất thường`} />
             <Kpi label="Cao / thấp hơn bình thường" value={<><span style={{ color: UP }}>{kpi.up}</span><span className="text-slate-500"> / </span><span style={{ color: DOWN }}>{kpi.n - kpi.up}</span></>}
               sub="theo chiều độ lệch so với khí hậu nền" />
-            <Kpi label="Đột biến · dịch mức" value={`${kpi.spike} · ${kpi.shift}`} sub="D1 / D2∧D3 / |z| ≥ 4" />
+            <Kpi label="Đột biến · dịch mức · trôi" value={`${kpi.spike} · ${kpi.shift} · ${kpi.drift}`} sub="trôi: D4 báo khi |z| còn dưới 3" />
             <Kpi label="Kéo dài (D8)" value={fmtNumber(kpi.pers, 0)} sub="|z| > 2 cùng chiều ≥ 6 giờ" />
             <Kpi label="Mạnh nhất" value={kpi.strongest ? `z ${fmtNumber(kpi.strongest.deviation, 1)}` : "–"}
               sub={kpi.strongest ? `${idx[kpi.strongest.station_id]?.name ?? kpi.strongest.station_id} · ${metricLabel(kpi.strongest.metric)}` : "–"} />
@@ -162,8 +181,8 @@ function Heatmap({ items, hours, stations, onPick }: { items: AnomalyItem[]; hou
 function ByMetric({ items }: { items: AnomalyItem[] }) {
   const option = useMemo<EChartsOption>(() => {
     const metrics = ANOMALY_METRICS.filter((m) => items.some((a) => a.metric === m));
-    const types: AnomalyType[] = ["spike", "level_shift", "persistent"];
-    const colors: Record<string, string> = { spike: "#9ec5f4", level_shift: "#3987e5", persistent: "#104281" };
+    const types: AnomalyType[] = ["spike", "level_shift", "drift", "persistent"];
+    const colors: Record<string, string> = { spike: "#cfe3fa", level_shift: "#7fb2ef", drift: "#3987e5", persistent: "#104281" };
     return {
       grid: { left: 92, right: 16, top: 30, bottom: 20 },
       legend: { ...legendBase, top: 0, left: 0 },

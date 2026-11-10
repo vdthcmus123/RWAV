@@ -258,3 +258,19 @@ def alert_row_to_json(r: Any) -> dict:
 def history_row_to_json(r: Any) -> dict:
     return {"changed_at": _iso(r["changed_at"]), "old_status": r["old_status"], "new_status": r["new_status"],
             "old_severity": r["old_severity"], "new_severity": r["new_severity"]}
+
+
+# ------------------------------------------------------------------ đánh giá detector (tuần 9)
+DETECTOR_ORDER = "array_position(ARRAY['d1','d2','d3','d4','d6','d7','d8','rules','ensemble']::text[], detector)"
+SQL_EVAL_OFFLINE = f"""
+WITH last AS (
+    SELECT run_id FROM detector_evaluations WHERE split IN ('validation', 'test')
+    ORDER BY created_at DESC LIMIT 1
+)
+SELECT run_id, created_at, split, detector, label, metrics::text AS metrics, meta::text AS meta
+FROM detector_evaluations WHERE run_id = (SELECT run_id FROM last) ORDER BY split, {DETECTOR_ORDER}
+"""
+SQL_EVAL_ONLINE = """
+SELECT run_id, created_at, detector, label, metrics::text AS metrics, meta::text AS meta
+FROM detector_evaluations WHERE split = 'online' ORDER BY created_at DESC LIMIT 1
+"""

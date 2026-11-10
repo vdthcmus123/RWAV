@@ -1,7 +1,9 @@
 """Simulator: phát dữ liệu giả lập cho mọi điểm mỗi SIM_INTERVAL_S giây (mặc định 10 s).
 
 Dữ liệu có source = "simulator", tách biệt với dữ liệu thật (source = "open_meteo") trong DB.
-Dùng để kiểm tra pipeline streaming thật sự (tần suất cao) và, từ tuần 9, bơm bất thường có nhãn.
+Dùng để kiểm tra pipeline streaming thật sự (tần suất cao) và, từ tuần 9, bơm bất thường có nhãn:
+SIM_INJECT_PER_HOUR > 0 thì chèn trung bình chừng ấy nhãn mỗi giờ (services/simulator/scenarios.py) và ghi nhãn
+vào bảng injected_anomalies (scenario = "simulator"); đánh giá bằng scripts/evaluate_online.py.
 
   python -m services.simulator                 # chạy liên tục, gửi Kafka
   python -m services.simulator --steps 3 --dry-run
@@ -23,10 +25,20 @@ from rwav_common.settings import get_settings
 from rwav_common.stations import load_stations
 from rwav_common.topics import Topic
 from services.simulator.model import ClimLookup, Simulator
+from services.simulator.scenarios import Injection, Injector
 
 log = logging.getLogger("simulator")
 
 INTERVAL_S = float(os.environ.get("SIM_INTERVAL_S") or 10)
+INJECT_PER_HOUR = float(os.environ.get("SIM_INJECT_PER_HOUR") or 0)
+SCENARIO = "simulator"
+
+
+async def save_labels(conn, labels: list[Injection]) -> None:
+    await conn.executemany(
+        "INSERT INTO injected_anomalies (station_id, metric, anomaly_type, start_time, end_time, magnitude, scenario) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        [(a.station_id, a.metric, a.anomaly_type, a.start, a.end, a.magnitude, SCENARIO) for a in labels])
 
 
 async def load_climatology() -> ClimLookup:
@@ -52,8 +64,17 @@ async def load_climatology() -> ClimLookup:
 
 async def main_async(args) -> None:
     stations = load_stations()
-    sim = Simulator(stations, await load_climatology(), interval_s=INTERVAL_S, seed=args.seed)
+    injector = (Injector([s.station_id for s in stations], INJECT_PER_HOUR, INTERVAL_S, seed=args.seed)
+                if INJECT_PER_HOUR > 0 else None)
+    sim = Simulator(stations, await load_climatology(), interval_s=INTERVAL_S, seed=args.seed, injector=injector)
     producer = None if args.dry_run else await create_producer()
+    conn = None
+    if injector is not None and not args.dry_run:
+        import asyncpg
+
+        conn = await asyncpg.connect(get_settings().database_url, timeout=15)
+        log.info("Bơm bất thường có nhãn: ~%.1f nhãn/giờ -> injected_anomalies (scenario=%s)", INJECT_PER_HOUR,
+                 SCENARIO)
     n = 0
     next_t = time.time()
     try:
@@ -69,6 +90,16 @@ async def main_async(args) -> None:
                 for o in aq:
                     await send_model(producer, Topic.RAW_AQI, o, key=o.station_id)
                 await producer.flush()
+            if injector is not None:
+                labels = injector.take_created()
+                for a in labels:
+                    log.info("Bơm %s %s %s %+.1fσ tới %s", a.anomaly_type, a.station_id, a.metric, a.magnitude,
+                             a.end.strftime("%H:%M"))
+                if labels and conn is not None:
+                    try:
+                        await save_labels(conn, labels)
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("Không ghi được nhãn: %s", e)
             n += 1
             if n % max(1, int(60 / INTERVAL_S)) == 0 or args.dry_run:
                 log.info("Bước %d: %d trạm × 2 topic", n, len(weather))
@@ -77,6 +108,8 @@ async def main_async(args) -> None:
     finally:
         if producer:
             await producer.stop()
+        if conn is not None:
+            await conn.close()
 
 
 def run() -> None:

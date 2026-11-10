@@ -15,7 +15,8 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 | **Tuần 6b:** giao diện nhiều trang — Dashboard bản đồ 34 tỉnh + biểu đồ, Địa điểm, So sánh, Dự báo 7 ngày, Hệ thống (các trang tuần sau đã có khung) | ✅ code xong |
 | **Tuần 7:** `anomaly-processor` (D1 ngưỡng, D2 z-score, D3 percentile, D8 kéo dài) · topic `anomalies` · `anomaly_events` · Anomaly Explorer + đánh dấu trên biểu đồ | ✅ code xong |
 | **Tuần 8:** `alert-manager` (6 hazard theo `config/hazard_rules.yaml`, vòng đời mở → leo thang → kết thúc, gom theo vùng, hysteresis, cooldown) · topic `alerts` · Telegram · màn hình Cảnh báo, toast | ✅ code xong |
-| Tuần 9: detector ML (D4, D6, D7) + ensemble + đánh giá trên dữ liệu có nhãn | ⏭ tiếp theo |
+| **Tuần 9:** D4 EWMA/CUSUM, D6 Half-Space Trees (online), D7 Isolation Forest · ensemble có trọng số (`config/detectors.yaml`) · bơm nhãn (offline + simulator) · bảng so sánh detector, notebook 05 | ✅ code xong |
+| Tuần 10: bộ tool cho LLM · `insight-worker` sinh Insight Card cho cảnh báo | ⏭ tiếp theo |
 
 ## Yêu cầu
 
@@ -270,7 +271,7 @@ clean.observations ──► anomaly-processor ──► anomalies ──► db-
 | D3 percentile | x > p99 hoặc x < p01 của ô khí hậu nền | như D2 |
 | D8 kéo dài | z trung bình theo giờ cùng chiều, \|z\| > 2, liên tục ≥ 6 giờ | như D2 |
 
-Phát sự kiện khi **D1 ∨ D8 ∨ (D2 ∧ D3 ở ≥ 2 bản ghi liên tiếp) ∨ \|z\| ≥ 4** (biến gần chuẩn). Loại: `spike`, `level_shift` (≥ 3 bản ghi liên tiếp), `persistent` (D8). Chống lặp: cùng điểm/biến/loại/chiều chỉ phát lại sau 60 phút hoặc khi mạnh hơn ≥ 1 đơn vị z. Biến bị QC gắn cờ (range/spike/stuck/spatial) bị bỏ qua. `anomaly_id` là UUID xác định từ (nguồn, trạm, biến, thời điểm, loại) nên gửi lặp không tạo bản ghi trùng. Ngưỡng chỉnh qua biến môi trường `ANOMALY_*` trong `docker-compose.yml`. Mô phỏng nhiễu AR(1) cho 66 điểm × 2 biến cho khoảng 20 sự kiện/ngày, chủ yếu là các đuôi 1 % của PM2.5 — sẽ hiệu chỉnh bằng ensemble ở tuần 9.
+Phát sự kiện khi **D1 ∨ D8 ∨ (D2 ∧ D3 ở ≥ 2 bản ghi liên tiếp) ∨ \|z\| ≥ 4** (biến gần chuẩn). Loại: `spike`, `level_shift` (≥ 3 bản ghi liên tiếp), `persistent` (D8). Chống lặp: cùng điểm/biến/loại/chiều chỉ phát lại sau 60 phút hoặc khi mạnh hơn ≥ 1 đơn vị z. Biến bị QC gắn cờ (range/spike/stuck/spatial) bị bỏ qua. `anomaly_id` là UUID xác định từ (nguồn, trạm, biến, thời điểm, loại) nên gửi lặp không tạo bản ghi trùng. Từ tuần 9, ngưỡng và chế độ quyết định nằm ở `config/detectors.yaml` (xem phần Tuần 9); quyết định ở trên là `mode: rules`.
 
 **Chạy** (cần bảng `climatology` trong DB, nếu chưa có chỉ D1 hoạt động):
 ```powershell
@@ -336,6 +337,60 @@ Trên web chọn nguồn **Phát lại** → trang **Cảnh báo**: kỳ vọng 
 
 **Giao diện:** trang **Cảnh báo** (5 KPI, danh sách theo trạng thái, chi tiết: tóm tắt, thời lượng, đỉnh, điểm bị ảnh hưởng kèm giá trị hiện tại, bản đồ định vị, timeline vòng đời, chỗ cho Insight Card tuần 10, bảng ngưỡng); **toast** góc phải khi mở / leo thang / kết thúc; KPI đầu tiên ở **Tổng quan** là số cảnh báo đang mở; huy hiệu số cảnh báo trên thanh bên.
 
+## Tuần 9: detector ML, ensemble và đánh giá
+
+```
+clean.observations ─► anomaly-processor ─────────────────────────────► anomalies
+                        D1 D2 D3 D8 (thống kê, tuần 7)
+                        đặc trưng: z, Δz 1/3/24 giờ, lệch so với 5 trạm lân cận, giờ/ngày trong năm
+                        D4 EWMA + CUSUM (online)   D6 Half-Space Trees (online)
+                        D7 Isolation Forest ◄── data/models/iforest.npz ◄── scripts/evaluate_detectors.py
+                        └─ ensemble: tổng phiếu có trọng số (config/detectors.yaml)
+```
+
+| Detector | Cách làm | Ghi chú |
+|---|---|---|
+| D4 EWMA/CUSUM | trên r = z − nền chậm (7 ngày): EWMA nhanh (τ 3 giờ) và CUSUM hai phía (k 0,75, h 10 z·giờ); điểm = max(\|EWMA\|/1,6, CUSUM/10) | hệ số theo thời gian thực nên dữ liệu 10 giây hay 1 giờ cho cùng hành vi; bắt dịch mức và trôi dần |
+| D6 Half-Space Trees | 25 cây cao 8, cửa sổ 1.000 bản ghi, học liên tục; một mô hình cho mỗi (nguồn, biến) dùng chung giữa các trạm | cùng thuật toán với `river.HalfSpaceTrees`, cài bằng numpy (image không thêm thư viện, tái lập bằng seed) |
+| D7 Isolation Forest | 200 cây, huấn luyện offline trên 1 năm số liệu thật (9 đặc trưng); anomaly-processor chấm từng bản ghi bằng numpy (~9.000 lượt/s), không cần scikit-learn | file `data/models/iforest.npz`; tự nạp lại khi file đổi. Chưa có file thì `mode: ensemble` tạm chạy như `rules` |
+
+**Ensemble** (`mode: ensemble`): bất thường khi tổng phiếu ≥ 2, với trọng số D1 1 · D2 0,5 · D3 0 · D4 0,5 · D6 1,5 · D7 1 · D8 0,5 (phiếu khi D4 ≥ 1,5, D6 ≥ 0,4, D7 ≥ 0,99), hoặc một detector rất mạnh (D1, D6 ≥ 0,6, D7 ≥ 0,999). Trọng số và ngưỡng do `evaluate_detectors.py` chọn trên năm validation (leo đồi theo từng tham số, mục tiêu F1 theo sự kiện); D3 nhận trọng số 0 vì trùng thông tin với D2 mà báo động giả nhiều nhất. Sự kiện `persistent` (D8) vẫn phát theo nhánh riêng; loại mới `drift` khi D4 báo mà \|z\| còn dưới 3. `detectors` của mỗi sự kiện có thêm `d4_score`, `d6_score`, `d7_score`.
+
+**Đánh giá offline** (`python scripts/evaluate_detectors.py`, ~6–10 phút): 15 trạm có ERA5 1995–2024, 5 biến, số liệu **thật** theo giờ + nhãn bơm (đột biến ±4–8σ, dịch mức +3–5σ 12–48 giờ, trôi 4–6σ trong 1–3 ngày, kẹt 6–24 giờ, kéo dài +2–3σ 2–5 ngày; 1 nhãn mỗi ~20 ngày mỗi chuỗi). Khí hậu nền chỉ tính từ các năm trước năm test. Chọn ngưỡng trên 2023 (1.084 nhãn), báo cáo trên 2024 (1.114 nhãn):
+
+| Detector (test 2024) | P sự kiện | R sự kiện | F1 sự kiện | F1 theo giờ | FP/trạm/ngày |
+|---|---|---|---|---|---|
+| D1 Ngưỡng cố định | 87,7 | 15,7 | 26,7 | 6,8 | 0,01 |
+| D2 z-score | 55,3 | 74,2 | 63,4 | 48,4 | 0,18 |
+| D3 Percentile | 35,3 | 79,3 | 48,8 | 50,7 | 0,46 |
+| D4 EWMA/CUSUM | 59,7 | 54,0 | 56,7 | 45,4 | 0,10 |
+| D6 Half-Space Trees | 72,8 | 75,1 | 74,0 | 13,9 | 0,10 |
+| D7 Isolation Forest | 72,7 | 76,5 | 74,6 | 23,3 | 0,10 |
+| D8 Kéo dài | 39,4 | 58,4 | 47,1 | 50,5 | 0,25 |
+| Luật tuần 7 | 61,7 | 64,2 | 62,9 | 45,6 | 0,12 |
+| **Ensemble** | **77,9** | **75,5** | **76,7** | 27,2 | 0,08 |
+
+Ensemble hơn luật tuần 7 khoảng 14 điểm F1 theo sự kiện và giảm báo động giả 1/3. F1 theo giờ thấp vì ensemble báo ở **đầu** sự kiện (đủ để cảnh báo); độ dài sự kiện kéo dài do D8 (`persistent`) và D2 đảm nhận. Nhãn "kẹt" gần như không detector khí tượng nào thấy — đó là việc của QC (stuck ≥ 6 giờ). Precision là cận dưới: đợt rét, nắng nóng, ô nhiễm thật trong số liệu không có nhãn nên bị tính là báo động giả. Script cũng xuất mô hình D7 (huấn luyện trên số liệu thật 2023, không bơm nhãn) ra `data/models/iforest.npz`, ghi `data/eval/` và bảng `detector_evaluations`.
+
+**Đánh giá end-to-end trên simulator:** simulator có thêm bơm nhãn (`SIM_INJECT_PER_HOUR`, loại như trên nhưng ngắn hơn vì chạy theo thời gian thực) và từ tuần này sinh chuỗi trơn có tương quan theo vùng (trước đây nhiễu AR(1) ở bước 10 giây cắt ngưỡng liên tục, sinh bất thường giả). `evaluate_online.py` so nhãn với sự kiện anomaly-processor phát ra **và** cờ QC (đột biến lớn, lệch hẳn trạm lân cận và kẹt giá trị thường bị QC chặn trước, đúng thiết kế ba tầng).
+
+**Chạy:**
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt                 # thêm scikit-learn
+python scripts/evaluate_detectors.py                # hoặc --load-json để nạp kết quả có sẵn trong data/eval
+docker compose up -d --build                         # anomaly-processor đọc config/ và data/models (mount)
+docker compose logs anomaly-processor --tail 5       # "D7 Isolation Forest: đã nạp …", "mode ensemble"
+# kiểm chứng end-to-end (2–3 giờ): đặt SIM_INJECT_PER_HOUR=6 trong .env rồi
+docker compose --profile sim up -d simulator
+python scripts/evaluate_online.py --hours 3
+```
+Trang **Bất thường → Đánh giá detector** hiện bảng so sánh (test/validation), F1 theo sự kiện, tỉ lệ phát hiện theo loại nhãn và kết quả online. Notebook `05_anomaly_evaluation.ipynb` vẽ các hình cho báo cáo vào `docs/figures/05_anomaly_evaluation/`. Muốn quay về quyết định tuần 7: `ANOMALY_MODE=rules` trong `.env` hoặc `mode: rules` trong `config/detectors.yaml`, rồi `docker compose restart anomaly-processor`.
+
+| Endpoint | Mô tả |
+|---|---|
+| `GET /api/eval/detectors` | Lượt đánh giá offline mới nhất (validation + test), lượt online mới nhất, cấu hình đang dùng |
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |
@@ -356,6 +411,7 @@ RWAV/
 ├── docker-compose.yml           # kafka (KRaft) · kafka-init · kafka-ui · timescaledb · redis
 ├── .env.example
 ├── config/stations.csv          # 34 trung tâm tỉnh/thành (ĐVHC từ 7/2025) + 32 điểm lưới vùng thiên tai
+├── config/hazard_rules.yaml · config/detectors.yaml   # ngưỡng cảnh báo (tuần 8) · detector + ensemble (tuần 9)
 ├── db/migrations/
 │   ├── 010_schema.sql           # bảng, hypertable, nén dữ liệu
 │   ├── 020_seed_stations.sql    # nạp stations.csv
@@ -373,9 +429,9 @@ RWAV/
 │   ├── qc_processor/            # 6 kiểm tra QC + VN_AQI NowCast -> clean.observations | dlq
 │   ├── db_sink/                 # clean.observations -> observations (COPY + upsert)
 │   ├── alert_manager/           # luật hazard + vòng đời cảnh báo -> topic alerts, Telegram (tuần 8)
-│   ├── anomaly_processor/       # D1, D2, D3, D8 -> topic anomalies (tuần 7)
+│   ├── anomaly_processor/       # D1–D4, D6–D8 + ensemble -> topic anomalies (tuần 7, 9); evaluation.py: bơm nhãn, chỉ số
 │   ├── api/                     # FastAPI: REST + WebSocket (cầu Kafka -> Redis)
-│   └── simulator/               # dữ liệu giả lập theo climatology
+│   └── simulator/               # dữ liệu giả lập theo climatology; scenarios.py bơm bất thường có nhãn (tuần 9)
 ├── web/                         # React + MapLibre (npm run dev -> http://localhost:5173)
 ├── docker/python-service.Dockerfile
 ├── scripts/
@@ -385,7 +441,9 @@ RWAV/
 │   ├── build_climatology.py
 │   ├── load_insight_facts.py
 │   ├── check_pipeline.py
-│   └── inject_faults.py         # bơm bản ghi lỗi để kiểm chứng QC
+│   ├── inject_faults.py         # bơm bản ghi lỗi để kiểm chứng QC
+│   ├── evaluate_detectors.py    # tuần 9: so sánh detector trên ERA5/CAMS thật + nhãn bơm, xuất mô hình D7
+│   └── evaluate_online.py       # tuần 9: so nhãn simulator với sự kiện pipeline phát ra
 └── tests/unit/
 ```
 

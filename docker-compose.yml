@@ -178,12 +178,10 @@ services:
       <<: *app-env
       SERVICE_NAME: anomaly-processor
       ANOMALY_OFFSET_RESET: ${ANOMALY_OFFSET_RESET:-latest}
-      ANOMALY_Z: ${ANOMALY_Z:-3}
-      ANOMALY_Z_STRONG: ${ANOMALY_Z_STRONG:-4}
-      ANOMALY_PERSIST_Z: ${ANOMALY_PERSIST_Z:-2}
-      ANOMALY_PERSIST_HOURS: ${ANOMALY_PERSIST_HOURS:-6}
-      ANOMALY_MIN_SAMPLES: ${ANOMALY_MIN_SAMPLES:-20}
-      ANOMALY_COOLDOWN_MIN: ${ANOMALY_COOLDOWN_MIN:-60}
+      ANOMALY_MODE: ${ANOMALY_MODE:-}          # để trống = theo config/detectors.yaml (rules | ensemble)
+    volumes:
+      - ./config:/app/config:ro               # sửa detectors.yaml rồi: docker compose restart anomaly-processor
+      - ./data/models:/app/data/models:ro     # mô hình D7 (iforest.npz) do scripts/evaluate_detectors.py tạo
 
   # ================================================================ tuần 8
   alert-manager:
@@ -199,6 +197,8 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_SOURCES: ${TELEGRAM_SOURCES:-open_meteo}
       TELEGRAM_MIN_SEVERITY: ${TELEGRAM_MIN_SEVERITY:-low}
+    volumes:
+      - ./config:/app/config:ro               # sửa hazard_rules.yaml rồi: docker compose restart alert-manager api
 
   api:
     <<: [*restart, *app]
@@ -220,6 +220,8 @@ services:
       SERVICE_NAME: api
       API_BRIDGE: "1"          # tiến trình này đọc Kafka và phát lên Redis cho WebSocket
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    volumes:
+      - ./config:/app/config:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
       interval: 15s
@@ -236,6 +238,7 @@ services:
       <<: *app-env
       SERVICE_NAME: simulator
       SIM_INTERVAL_S: ${SIM_INTERVAL_S:-10}
+      SIM_INJECT_PER_HOUR: ${SIM_INJECT_PER_HOUR:-0}   # > 0: bơm bất thường có nhãn (tuần 9), VD 6
 
 volumes:
   kafka-data:
