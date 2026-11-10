@@ -13,7 +13,7 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-from rwav_common.schemas import METRIC_TO_COLUMN, AnomalyEvent, Observation
+from rwav_common.schemas import METRIC_TO_COLUMN, Alert, AnomalyEvent, Observation
 
 METRIC_COLS = list(dict.fromkeys(METRIC_TO_COLUMN.values()))
 KEY_COLS = ["station_id", "event_time", "source"]
@@ -59,7 +59,33 @@ ENSURE_SCHEMA = [
     "ALTER TABLE anomaly_events ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'open_meteo'",
     "ALTER TABLE anomaly_events ADD COLUMN IF NOT EXISTS score REAL",
     "CREATE INDEX IF NOT EXISTS anomaly_source_time_idx ON anomaly_events (source, event_time DESC)",
+    # tuần 8 (giống db/migrations/050_alerts.sql)
+    "ALTER TABLE alerts ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'open_meteo'",
+    "ALTER TABLE alerts ADD COLUMN IF NOT EXISTS title TEXT",
+    "ALTER TABLE alerts ADD COLUMN IF NOT EXISTS peak_station_id TEXT",
+    "CREATE INDEX IF NOT EXISTS alerts_source_status_idx ON alerts (source, status, updated_at DESC)",
 ]
+
+ALERT_COLS = ["alert_id", "source", "hazard_type", "severity", "status", "region", "title", "station_ids", "started_at",
+              "updated_at", "resolved_at", "peak_value", "peak_station_id", "summary"]
+# Chỉ ghi đè khi bản mới không cũ hơn (tránh message đến trễ làm lùi trạng thái)
+UPSERT_ALERT_SQL = f"""
+INSERT INTO alerts ({", ".join(ALERT_COLS)})
+VALUES ({", ".join(f"${i}" for i in range(1, len(ALERT_COLS) + 1))})
+ON CONFLICT (alert_id) DO UPDATE SET
+  {", ".join(f"{c} = EXCLUDED.{c}" for c in ALERT_COLS[1:])}
+WHERE alerts.updated_at <= EXCLUDED.updated_at
+RETURNING alert_id
+"""
+INSERT_HISTORY_SQL = """
+INSERT INTO alert_history (alert_id, changed_at, old_status, new_status, old_severity, new_severity)
+VALUES ($1, $2, $3, $4, $5, $6)
+"""
+
+
+def alert_record(a: Alert) -> tuple:
+    return (a.alert_id, a.source, a.hazard_type, a.severity, a.status, a.region, a.title, list(a.station_ids),
+            a.started_at, a.updated_at, a.resolved_at, a.peak_value, a.peak_station_id, a.summary)
 
 ANOMALY_COLS = ["anomaly_id", "station_id", "source", "event_time", "metric", "value", "expected", "deviation",
                 "score", "anomaly_type", "detectors"]
@@ -120,3 +146,23 @@ class ObservationWriter:
             await self.connect()
         await self.conn.executemany(INSERT_ANOMALY_SQL, [anomaly_record(e) for e in events])
         return len(events)
+
+    async def write_alerts(self, alerts: list[Alert]) -> int:
+        """Upsert trạng thái cảnh báo; ghi alert_history khi trạng thái hoặc mức thay đổi."""
+        if not alerts:
+            return 0
+        if self.conn is None or self.conn.is_closed():
+            await self.connect()
+        n = 0
+        async with self.conn.transaction():
+            for a in alerts:
+                prev = await self.conn.fetchrow("SELECT status, severity FROM alerts WHERE alert_id = $1", a.alert_id)
+                applied = await self.conn.fetchval(UPSERT_ALERT_SQL, *alert_record(a))
+                if applied is None:
+                    continue  # bản cũ hơn bản đã có
+                n += 1
+                if prev is None or prev["status"] != a.status or prev["severity"] != a.severity:
+                    await self.conn.execute(INSERT_HISTORY_SQL, a.alert_id, a.updated_at,
+                                            None if prev is None else prev["status"], a.status,
+                                            None if prev is None else prev["severity"], a.severity)
+        return n

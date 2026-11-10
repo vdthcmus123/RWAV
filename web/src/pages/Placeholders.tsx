@@ -1,12 +1,10 @@
 // Các màn hình sẽ hoàn thiện ở các tuần sau: hiển thị rõ phạm vi, không dùng số liệu giả.
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Icon, type IconName } from "../components/Icons";
-import { AqiPill, Panel } from "../components/ui";
+import { Panel } from "../components/ui";
 import { api } from "../lib/api";
-import { useStations } from "../lib/hooks";
-import { ago, fmtNumber } from "../lib/metrics";
-import { useStore } from "../store";
+import { ago } from "../lib/metrics";
 
 function Soon({ icon, week, title, children }: { icon: IconName; week: string; title: string; children: ReactNode }) {
   return (
@@ -28,80 +26,6 @@ function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
       </thead>
       <tbody>{rows.map((r, i) => <tr key={i} className="border-t border-white/[0.06]">{r.map((c, j) => <td key={j} className="py-2 pr-3 text-slate-300">{c}</td>)}</tr>)}</tbody>
     </table>
-  );
-}
-
-const SEV: Record<string, string> = { low: "bg-amber-300/15 text-amber-200", medium: "bg-orange-400/15 text-orange-200", high: "bg-rose-500/20 text-rose-200", extreme: "bg-fuchsia-500/20 text-fuchsia-200", info: "bg-sky-400/15 text-sky-200" };
-const Sev = ({ s }: { s: string }) => <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${SEV[s] ?? SEV.info}`}>{s}</span>;
-
-// ------------------------------------------------------------------ Cảnh báo
-export function Alerts() {
-  const stations = useStations();
-  const latest = useStore((s) => s.latest);
-  const checks = useMemo(() => {
-    const rules = [
-      { name: "Nắng nóng (tham khảo nhiệt độ hiện tại ≥ 35 °C)", sev: "low", test: (m: Record<string, unknown>) => (m.temperature_2m as number) >= 35, show: (m: Record<string, unknown>) => `${fmtNumber(m.temperature_2m as number, 1)} °C` },
-      { name: "Gió mạnh (gió giật ≥ 62 km/h, cấp 8)", sev: "medium", test: (m: Record<string, unknown>) => (m.wind_gusts_10m as number) >= 62, show: (m: Record<string, unknown>) => `${fmtNumber(m.wind_gusts_10m as number, 0)} km/h` },
-      { name: "Không khí Xấu trở lên (AQI ≥ 151)", sev: "medium", test: (m: Record<string, unknown>) => (m.aqi as number) >= 151, show: (m: Record<string, unknown>) => <AqiPill v={m.aqi as number} size="sm" /> },
-      { name: "Lạnh (tham khảo nhiệt độ hiện tại ≤ 13 °C)", sev: "medium", test: (m: Record<string, unknown>) => typeof m.temperature_2m === "number" && (m.temperature_2m as number) <= 13, show: (m: Record<string, unknown>) => `${fmtNumber(m.temperature_2m as number, 1)} °C` },
-    ];
-    return rules.map((r) => ({ ...r, hits: (stations.data ?? []).filter((s) => { const m = latest[s.station_id]?.metrics; return m && r.test(m); }) }));
-  }, [stations.data, latest]);
-
-  return (
-    <div className="grid grid-cols-1 gap-3 p-3 xl:grid-cols-[1.2fr_1fr]">
-      <div className="space-y-3">
-        <Soon icon="alert" week="Tuần 8" title="alert-manager chưa chạy">
-          Cảnh báo chính thức sẽ do <code className="text-slate-300">alert-manager</code> sinh từ topic <code className="text-slate-300">anomalies</code> và số liệu:
-          gom nhóm theo hazard + vùng, cooldown 3 giờ, hysteresis khi đóng, chỉ thông báo khi mở / leo thang / kết thúc. Trang này sẽ có danh sách theo trạng thái,
-          timeline vòng đời, Insight Card và bản đồ vùng ảnh hưởng.
-        </Soon>
-        <Panel title="Kiểm tra nhanh theo số liệu hiện tại" subtitle="Áp ngưỡng tức thời lên số liệu mới nhất — chỉ để xem trước, chưa phải cảnh báo (cảnh báo thật xét Tmax/Tavg ngày, mưa 24 giờ…)">
-          <div className="space-y-3">
-            {checks.map((c) => (
-              <div key={c.name}>
-                <p className="flex items-center gap-2 text-[13px] text-slate-200"><Sev s={c.sev} /> {c.name}
-                  <span className="ml-auto text-xs tabular-nums text-slate-400">{c.hits.length} điểm</span></p>
-                {c.hits.length > 0 && (
-                  <ul className="mt-1.5 flex flex-wrap gap-1.5">
-                    {c.hits.map((s) => (
-                      <li key={s.station_id}><a href={`#/station/${s.station_id}`} className="flex items-center gap-1.5 rounded-md border border-white/10 px-2 py-1 text-xs text-slate-200 hover:bg-white/[0.06]">
-                        {s.name} <span className="tabular-nums text-slate-400">{c.show(latest[s.station_id]!.metrics)}</span></a></li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
-          </div>
-        </Panel>
-      </div>
-      <div className="space-y-3">
-        <Panel title="Ngưỡng hazard (hazard_rules.yaml)" subtitle="Theo QĐ 18/2021/QĐ-TTg (nắng nóng, rét) và VN_AQI (QĐ 1459/QĐ-TCMT)">
-          <Table head={["Hazard", "Điều kiện", "Mức"]} rows={[
-            ["Nắng nóng", "Tmax 35 – < 37 °C", <Sev s="low" />],
-            ["Nắng nóng gay gắt", "Tmax 37 – < 39 °C", <Sev s="medium" />],
-            ["Nắng nóng đặc biệt gay gắt", "Tmax ≥ 39 °C", <Sev s="high" />],
-            ["Rét đậm", "Tavg ngày ≤ 15 °C", <Sev s="medium" />],
-            ["Rét hại", "Tavg ngày ≤ 13 °C", <Sev s="high" />],
-            ["Mưa lớn / rất lớn", "Mưa 24 giờ ≥ 50 / ≥ 100 mm", <><Sev s="medium" /> <Sev s="high" /></>],
-            ["Gió mạnh", "Gió giật ≥ 62 km/h (cấp 8)", <Sev s="medium" />],
-            ["Không khí", "AQI 151–200 / 201–300 / > 300", <><Sev s="medium" /> <Sev s="high" /> <Sev s="extreme" /></>],
-            ["Bất thường mạnh", "|z| > 3 kéo dài ≥ 24 giờ", <Sev s="info" />],
-          ]} />
-        </Panel>
-        <Panel title="Vòng đời cảnh báo">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            {["Open", "Escalated", "Resolved"].map((s, i) => (
-              <span key={s} className="flex items-center gap-2">
-                <span className={`rounded-full border px-3 py-1 ${i === 0 ? "border-amber-300/40 text-amber-200" : i === 1 ? "border-rose-400/40 text-rose-200" : "border-emerald-400/40 text-emerald-200"}`}>{s}</span>
-                {i < 2 && <span className="text-slate-500">→</span>}
-              </span>
-            ))}
-          </div>
-          <p className="mt-2 text-xs text-slate-500">Open → Escalated khi mức độ tăng hoặc lan rộng; đóng khi không thoả điều kiện liên tục ≥ 2 giờ (hysteresis).</p>
-        </Panel>
-      </div>
-    </div>
   );
 }
 

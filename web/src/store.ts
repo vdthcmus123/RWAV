@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { MetricKey } from "./lib/metrics";
 import { applyObservation, mergeSnapshot, type LatestMap } from "./lib/state";
-import type { AnomalyItem, LatestItem, LiveMessage, Source } from "./lib/types";
+import type { AlertItem, AnomalyItem, LatestItem, LiveMessage, Source } from "./lib/types";
 
 export type WsStatus = "connecting" | "open" | "closed";
 export type MapMode = "province" | "station";
@@ -25,6 +25,11 @@ interface State {
   recent: RecentUpdate[];
   /** bất thường nhận qua WebSocket từ khi mở trang (mới nhất trước) */
   liveAnomalies: AnomalyItem[];
+  /** tăng mỗi khi có cảnh báo qua WebSocket -> các trang tải lại danh sách */
+  alertTick: number;
+  toasts: { id: number; alert: AlertItem }[];
+  alertSeen: Record<string, string>;
+  dismissToast: (id: number) => void;
   sidebarCollapsed: boolean;
   setSource: (s: Source) => void;
   setMetric: (m: MetricKey) => void;
@@ -49,14 +54,29 @@ export const useStore = create<State>((set) => ({
   messages: 0,
   recent: [],
   liveAnomalies: [],
+  alertTick: 0,
+  toasts: [],
+  alertSeen: {},
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   sidebarCollapsed: false,
-  setSource: (source) => set({ source, latest: {}, messages: 0, recent: [], liveAnomalies: [] }),
+  setSource: (source) => set({ source, latest: {}, messages: 0, recent: [], liveAnomalies: [], toasts: [] }),
   setMetric: (metric) => set({ metric }),
   setMapMode: (mapMode) => set({ mapMode }),
   setProvince: (province) => set({ province }),
   loadSnapshot: (items) => set((s) => ({ latest: mergeSnapshot(s.latest, items) })),
   receive: (msg) =>
     set((s) => {
+      if (msg.type === "alert") {
+        const a = msg.data as unknown as AlertItem;
+        if (a.source && a.source !== s.source) return {};
+        // toast chỉ cho thay đổi trạng thái/mức đáng chú ý; cập nhật danh sách điểm thì chỉ tải lại
+        const sig = `${a.status}|${a.severity}`;
+        const notable = s.alertSeen[a.alert_id] !== sig;
+        const toasts = notable
+          ? [...s.toasts.filter((t) => t.alert.alert_id !== a.alert_id), { id: Date.now() + Math.random(), alert: a }].slice(-4)
+          : s.toasts;
+        return { alertTick: s.alertTick + 1, toasts, alertSeen: { ...s.alertSeen, [a.alert_id]: sig }, lastMessageAt: Date.now() };
+      }
       if (msg.type === "anomaly") {
         const a = msg.data as unknown as AnomalyItem;
         if (a.source && a.source !== s.source) return {};

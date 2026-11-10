@@ -223,3 +223,38 @@ def anomaly_row_to_json(r: Any) -> dict:
             "event_time": _iso(r["event_time"]), "metric": r["metric"], "value": f(r["value"]),
             "expected": f(r["expected"]), "deviation": f(r["deviation"]), "score": f(r["score"]),
             "anomaly_type": r["anomaly_type"], "detectors": det or {}}
+
+
+# ------------------------------------------------------------------ Cảnh báo (tuần 8)
+def alerts_sql(status: str, region: bool) -> str:
+    """$1 source, $2 hours (cảnh báo đã kết thúc trong N giờ), $3 limit, [$4 region]."""
+    where = ["source = $1"]
+    if status == "active":
+        where.append("status <> 'resolved'")
+    elif status == "resolved":
+        where.append("status = 'resolved' AND updated_at > now() - make_interval(hours => $2)")
+    else:
+        where.append("(status <> 'resolved' OR updated_at > now() - make_interval(hours => $2))")
+    if region:
+        where.append("region = $4")
+    return f"""SELECT * FROM alerts WHERE {" AND ".join(where)}
+               ORDER BY (status = 'resolved'), updated_at DESC LIMIT $3"""
+
+
+SQL_ALERT_ONE = "SELECT * FROM alerts WHERE alert_id = $1"
+SQL_ALERT_HISTORY = """SELECT changed_at, old_status, new_status, old_severity, new_severity
+                       FROM alert_history WHERE alert_id = $1 ORDER BY changed_at, id"""
+
+
+def alert_row_to_json(r: Any) -> dict:
+    return {"alert_id": str(r["alert_id"]), "source": r["source"], "hazard_type": r["hazard_type"],
+            "severity": r["severity"], "status": r["status"], "region": r["region"], "title": r["title"] or "",
+            "station_ids": list(r["station_ids"] or []), "started_at": _iso(r["started_at"]),
+            "updated_at": _iso(r["updated_at"]), "resolved_at": _iso(r["resolved_at"]),
+            "peak_value": None if r["peak_value"] is None else round(float(r["peak_value"]), 2),
+            "peak_station_id": r["peak_station_id"], "summary": r["summary"] or ""}
+
+
+def history_row_to_json(r: Any) -> dict:
+    return {"changed_at": _iso(r["changed_at"]), "old_status": r["old_status"], "new_status": r["new_status"],
+            "old_severity": r["old_severity"], "new_severity": r["new_severity"]}

@@ -39,11 +39,11 @@ def compact(topic: str, payload: dict) -> dict:
         data = {k: payload.get(k) for k in ("anomaly_id", "station_id", "source", "event_time", "metric", "value",
                                             "expected", "deviation", "score", "anomaly_type", "detectors")}
     else:
-        data = payload
+        data = {k: v for k, v in payload.items() if k != "trace_id"}
     return {"type": typ, "ts": now_iso(), "data": data}
 
 
-async def kafka_to_redis(redis, topics=("clean.observations", "anomalies")) -> None:
+async def kafka_to_redis(redis, topics=("clean.observations", "anomalies", "alerts")) -> None:
     from rwav_common.kafka import create_consumer
 
     while True:

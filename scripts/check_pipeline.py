@@ -6,6 +6,7 @@ In ra theo từng nguồn (open_meteo, simulator, ...):
   - mức đầy đủ của từng biến (tỉ lệ không NULL), phân bố cờ QC và lý do suspect phổ biến
 và vài dòng từ continuous aggregate obs_hourly để chắc tổng hợp theo giờ hoạt động.
 Tuần 7: thêm thống kê bảng anomaly_events (theo nguồn, biến, loại) và số ô climatology đang có.
+Tuần 8: thêm số cảnh báo theo nguồn và trạng thái.
 
   python scripts/check_pipeline.py            # 3 giờ gần nhất
   python scripts/check_pipeline.py --hours 24
@@ -93,6 +94,13 @@ async def main(hours: int) -> int:
         for a in an:
             print(f"   {a['source']:<10} {a['metric']:<22} {a['anomaly_type']:<12} {a['n']:>4} sự kiện · "
                   f"|độ lệch| max {a['max_dev']}")
+        al = await conn.fetch(
+            """SELECT source, status, count(*) AS n, string_agg(DISTINCT coalesce(title, hazard_type), ', ') AS kinds
+               FROM alerts WHERE status <> 'resolved' OR updated_at > now() - make_interval(hours => $1)
+               GROUP BY 1, 2 ORDER BY 1, 2""", hours)
+        print(f"cảnh báo (đang mở + kết thúc trong {hours} giờ): " + ("chưa có" if not al else ""))
+        for a in al:
+            print(f"   {a['source']:<10} {a['status']:<10} {a['n']:>3} · {a['kinds']}")
         ok = any(r["stations"] == n_st for r in rows)
         print("\n✔ Pipeline có dữ liệu cho đủ trạm." if ok else "\n⚠ Chưa nguồn nào đủ trạm (có thể vừa khởi động).")
         return 0

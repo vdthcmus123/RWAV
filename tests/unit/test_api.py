@@ -110,3 +110,26 @@ def test_api_anomaly_type_literal_matches_schema():
     from rwav_common.schemas import AnomalyType
 
     assert set(literal_values("AnomalyType")) == set(get_args(AnomalyType))
+
+
+# ------------------------------------------------------------------ tuần 8: cảnh báo
+def test_alerts_sql_status_filters():
+    assert "status <> 'resolved'" in q.alerts_sql("active", False) and "$2" not in q.alerts_sql("active", False)
+    assert "status = 'resolved' AND updated_at > now()" in q.alerts_sql("resolved", False)
+    assert "region = $4" in q.alerts_sql("all", True)
+
+
+def test_alert_row_to_json():
+    import uuid
+
+    r = {"alert_id": uuid.uuid4(), "source": "replay", "hazard_type": "heat", "severity": "medium",
+         "status": "escalated", "region": "dbbb", "title": "Nắng nóng gay gắt", "station_ids": ["VN-HN-001"],
+         "started_at": datetime(2026, 11, 10, 5, tzinfo=UTC), "updated_at": datetime(2026, 11, 10, 6, tzinfo=UTC),
+         "resolved_at": None, "peak_value": 37.2000007, "peak_station_id": "VN-HN-001", "summary": "x"}
+    out = q.alert_row_to_json(r)
+    assert out["peak_value"] == 37.2 and out["resolved_at"] is None and out["station_ids"] == ["VN-HN-001"]
+
+
+def test_compact_alert_drops_trace():
+    msg = compact("alerts", {"alert_id": "a", "status": "open", "trace_id": "t"})
+    assert msg["type"] == "alert" and msg["data"] == {"alert_id": "a", "status": "open"}

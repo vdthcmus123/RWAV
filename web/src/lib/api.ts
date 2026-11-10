@@ -1,6 +1,6 @@
 import type { FeatureCollection, MultiLineString, MultiPolygon } from "geojson";
 import type {
-  AnomalyHeatmap, AnomalyList, AnomalySummary, ForecastResponse, HealthResponse, LatestResponse, NationalResponse, SeriesResponse, Station, SummaryResponse,
+  AlertDetail, AlertItem, HazardRules, AnomalyHeatmap, AnomalyList, AnomalySummary, ForecastResponse, HealthResponse, LatestResponse, NationalResponse, SeriesResponse, Station, SummaryResponse,
 } from "./types";
 
 async function getJSON<T>(url: string): Promise<T> {
@@ -32,6 +32,10 @@ export const api = {
     for (const k of ["station_id", "metric", "anomaly_type"] as const) if (f[k]) p.set(k, f[k]!);
     return getJSON<AnomalyList>(`/api/anomalies?${p.toString()}`);
   },
+  alerts: (source: string, status: "active" | "resolved" | "all" = "all", hours = 168) =>
+    getJSON<{ source: string; items: AlertItem[] }>(`/api/alerts?source=${source}&status=${status}&hours=${hours}`),
+  alert: (id: string) => getJSON<AlertDetail>(`/api/alerts/${id}`),
+  alertRules: () => getJSON<HazardRules>("/api/alerts/rules"),
   anomalyHeatmap: (source: string, hours = 72) => getJSON<AnomalyHeatmap>(`/api/anomalies/heatmap?source=${source}&hours=${hours}`),
   anomalySummary: (source: string, hours = 24) => getJSON<AnomalySummary>(`/api/anomalies/summary?source=${source}&hours=${hours}`),
   health: () => getJSON<HealthResponse>("/api/health"),

@@ -12,9 +12,10 @@ import { axisBase, fmtFull, INK, legendBase, num, timeAxisLabel, tipRow, tooltip
 import { useNow } from "../lib/hooks";
 import { ago, colorFor, fmtNumber, fmtValue, METRICS, type MetricKey } from "../lib/metrics";
 import { MACRO_COLOR, MACRO_ORDER, REGION_NAME, REGION_TO_MACRO } from "../lib/regions";
+import { SEVERITY } from "../lib/alerts";
 import { navigate } from "../lib/router";
 import type { LatestMap } from "../lib/state";
-import type { NationalPoint, Station } from "../lib/types";
+import type { AlertItem, NationalPoint, Station } from "../lib/types";
 import { useStore } from "../store";
 
 // ------------------------------------------------------------------ KPI
@@ -33,11 +34,18 @@ export function KpiRow({ stations, latest }: { stations: Station[]; latest: Late
     const poorAir = ids.filter((id) => (val(latest, id, "aqi") ?? 0) > 100).length;
     return { reporting, suspect, mean: temps.length ? temps.reduce((a, b) => a + b, 0) / temps.length : null, hot, cold, aqi, rain, gust, raining, poorAir };
   }, [stations, latest]);
-  const total = stations.length;
+  const source = useStore((s) => s.source);
+  const tick = useStore((s) => s.alertTick);
+  const al = useQuery({ queryKey: ["alerts", source, "active", tick], queryFn: () => api.alerts(source, "active"), refetchInterval: 60_000 });
+  const active = al.data?.items ?? [];
+  const top = active.reduce<AlertItem | null>((m, a) => (!m || SEVERITY[a.severity].rank > SEVERITY[m.severity].rank ? a : m), null);
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-5">
-      <Kpi label="Điểm có số liệu" value={`${k.reporting}`} unit={`/ ${total}`}
-        sub={k.suspect ? <span className="text-amber-300">QC: {k.suspect} điểm nghi vấn</span> : "QC: không có nghi vấn"} />
+      <a href="#/alerts" className="block">
+        <Kpi label="Cảnh báo đang mở" value={active.length} accent={top ? SEVERITY[top.severity].color : undefined}
+          sub={top ? <span style={{ color: SEVERITY[top.severity].color }}>{top.title} · {REGION_NAME[top.region] ?? top.region}</span>
+            : <>Không có cảnh báo · {k.reporting}/{stations.length} điểm có số liệu{k.suspect ? `, ${k.suspect} QC nghi vấn` : ""}</>} />
+      </a>
       <Kpi label="Nhiệt độ" value={fmtNumber(k.hot?.v, 1)} unit="°C" accent={colorFor("temperature_2m", k.hot?.v)}
         sub={k.hot ? <>Nóng nhất {k.hot.station.name} · TB {fmtNumber(k.mean, 1)}° · thấp nhất {fmtNumber(k.cold?.v, 1)}°</> : "–"} />
       <Kpi label="AQI cao nhất" value={fmtNumber(k.aqi?.v, 0)} accent={colorFor("aqi", k.aqi?.v)}

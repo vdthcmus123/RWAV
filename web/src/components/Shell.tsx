@@ -7,6 +7,7 @@ import { href, useRoute } from "../lib/router";
 import type { Source } from "../lib/types";
 import { useStore } from "../store";
 import { Icon, type IconName } from "./Icons";
+import { Toasts } from "./Toasts";
 import { Segmented } from "./ui";
 
 export interface NavItem {
@@ -26,7 +27,7 @@ export const NAV: NavItem[] = [
   { path: "/compare", label: "So sánh", icon: "compare", group: "Theo dõi", title: "So sánh địa điểm", desc: "Đặt nhiều điểm cạnh nhau trên cùng một biến" },
   { path: "/forecast", label: "Dự báo", icon: "forecast", group: "Theo dõi", title: "Dự báo 7 ngày", desc: "Thời tiết và VN_AQI dự báo theo giờ (Open-Meteo, CAMS)" },
   { path: "/anomalies", label: "Bất thường", icon: "anomaly", group: "Thông minh", title: "Anomaly Explorer", desc: "Bất thường so với khí hậu nền theo vị trí – mùa – giờ (D1, D2, D3, D8)" },
-  { path: "/alerts", label: "Cảnh báo", icon: "alert", group: "Thông minh", title: "Cảnh báo", desc: "Cảnh báo nguy hiểm có vòng đời Open → Escalated → Resolved", soon: "T8" },
+  { path: "/alerts", label: "Cảnh báo", icon: "alert", group: "Thông minh", title: "Cảnh báo", desc: "Cảnh báo nguy hiểm theo ngưỡng chính thức, vòng đời Mở → Leo thang → Kết thúc" },
   { path: "/analyst", label: "AI Analyst", icon: "ai", group: "Thông minh", title: "AI Analyst", desc: "Hỏi đáp tiếng Việt trên dữ liệu live, mọi con số có bằng chứng", soon: "T10" },
   { path: "/replay", label: "Replay & Giả lập", icon: "replay", group: "Thông minh", title: "Replay & Simulator", desc: "Phát lại sự kiện lịch sử và bơm bất thường có nhãn", soon: "T12" },
   { path: "/system", label: "Hệ thống", icon: "system", group: "Vận hành", title: "Sức khoẻ hệ thống", desc: "Trạng thái pipeline Kafka → QC → TimescaleDB → API, luồng realtime" },
@@ -93,6 +94,9 @@ function Sidebar() {
   const source = useStore((s) => s.source);
   const sum = useQuery({ queryKey: ["anomaly-summary", source], queryFn: () => api.anomalySummary(source, 24), refetchInterval: 60_000, retry: 0 });
   const anomalyCount = (sum.data?.groups ?? []).reduce((a, g) => a + g.n, 0);
+  const alertTick = useStore((s) => s.alertTick);
+  const act = useQuery({ queryKey: ["alerts", source, "active", alertTick], queryFn: () => api.alerts(source, "active"), refetchInterval: 60_000, retry: 0 });
+  const alertCount = act.data?.items.length ?? 0;
   const groups = ["Theo dõi", "Thông minh", "Vận hành"] as const;
   return (
     <aside className={`flex shrink-0 flex-col border-r border-white/[0.06] bg-gradient-to-b from-ink-900 to-ink-950 transition-[width] ${collapsed ? "w-[72px]" : "w-[248px]"}`}>
@@ -120,6 +124,10 @@ function Sidebar() {
                     {on && <span className="absolute inset-y-2 left-0 w-[3px] rounded-r bg-sky-400" />}
                     <Icon name={n.icon} size={20} className={on ? "text-sky-300" : "text-slate-400 group-hover:text-slate-200"} />
                     {!collapsed && <span className="flex-1 truncate">{n.label}</span>}
+                    {!collapsed && n.path === "/alerts" && alertCount > 0 && (
+                      <span className="rounded-full bg-orange-500/25 px-1.5 py-px text-[10.5px] font-semibold tabular-nums text-orange-200"
+                        title="Cảnh báo đang mở">{alertCount}</span>
+                    )}
                     {!collapsed && n.path === "/anomalies" && anomalyCount > 0 && (
                       <span className="rounded-full bg-rose-500/20 px-1.5 py-px text-[10.5px] font-semibold tabular-nums text-rose-200"
                         title="Số sự kiện bất thường trong 24 giờ qua">{anomalyCount > 99 ? "99+" : anomalyCount}</span>
@@ -186,6 +194,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
         <main ref={main} className="min-h-0 flex-1 overflow-auto">{children}</main>
+        <Toasts />
       </div>
     </div>
   );

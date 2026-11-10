@@ -14,7 +14,8 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 | **Tuần 6:** FastAPI (REST + WebSocket) + React: bản đồ realtime, panel trạm có dải khí hậu nền | ✅ code xong |
 | **Tuần 6b:** giao diện nhiều trang — Dashboard bản đồ 34 tỉnh + biểu đồ, Địa điểm, So sánh, Dự báo 7 ngày, Hệ thống (các trang tuần sau đã có khung) | ✅ code xong |
 | **Tuần 7:** `anomaly-processor` (D1 ngưỡng, D2 z-score, D3 percentile, D8 kéo dài) · topic `anomalies` · `anomaly_events` · Anomaly Explorer + đánh dấu trên biểu đồ | ✅ code xong |
-| Tuần 8: `alert-manager` (hazard rules, vòng đời, chống spam) + màn hình Cảnh báo | ⏭ tiếp theo |
+| **Tuần 8:** `alert-manager` (6 hazard theo `config/hazard_rules.yaml`, vòng đời mở → leo thang → kết thúc, gom theo vùng, hysteresis, cooldown) · topic `alerts` · Telegram · màn hình Cảnh báo, toast | ✅ code xong |
+| Tuần 9: detector ML (D4, D6, D7) + ensemble + đánh giá trên dữ liệu có nhãn | ⏭ tiếp theo |
 
 ## Yêu cầu
 
@@ -289,6 +290,52 @@ Trên web chọn nguồn **Phát lại** để xem các kịch bản vừa bơm 
 
 **Giao diện:** trang **Bất thường** (lọc thời gian/biến/loại/vùng, 5 KPI, bản đồ nhiệt điểm × giờ với thang phân kỳ xanh–đỏ theo chiều lệch, số sự kiện theo biến và loại, bảng chi tiết kèm detector đã kích hoạt; sự kiện mới đến qua WebSocket được gộp ngay). Trang **Địa điểm** đánh dấu ▲/▼ trên các biểu đồ tại thời điểm bất thường. Thanh bên hiện số sự kiện 24 giờ qua. Nút nguồn có thêm **Phát lại**.
 
+## Tuần 8: cảnh báo
+
+```
+clean.observations ─┐                                      ┌─► db-sink ─► alerts + alert_history
+anomalies ──────────┼─► alert-manager ─► alerts (compact) ─┼─► api ─► WebSocket {"type": "alert"} ─► toast, trang Cảnh báo
+TimescaleDB (24 h) ─┘        └─► Telegram (tuỳ chọn)        └─► (tuần 10) insight-worker
+```
+
+**Luật** nằm ở `config/hazard_rules.yaml` (alert-manager và API cùng đọc; sửa rồi `docker compose restart alert-manager api`):
+
+| Hazard | Đầu vào | Mức | Kết thúc khi |
+|---|---|---|---|
+| Nắng nóng | nhiệt độ hiện tại | ≥ 35 thấp · ≥ 37 trung bình · ≥ 39 cao | < 34 °C liên tục 2 giờ |
+| Rét | nhiệt độ TB 24 giờ (DB, ≥ 18 giờ số liệu) | ≤ 15 rét đậm · ≤ 13 rét hại | > 16 °C liên tục 2 giờ |
+| Mưa lớn | tổng mưa 24 giờ (DB) | ≥ 50 · ≥ 100 mm | < 40 mm liên tục 2 giờ |
+| Gió mạnh | gió giật | ≥ 62 (cấp 8) · ≥ 89 km/h (cấp 10) | < 52 km/h liên tục 2 giờ |
+| Không khí | VN_AQI giờ | ≥ 151 · ≥ 201 · ≥ 301 | < 141 liên tục 2 giờ |
+| Bất thường kéo dài | sự kiện `persistent` ≥ 24 giờ | \|z\| ≥ 2 thông tin · ≥ 3 thấp | không có sự kiện mới sau 7 giờ |
+
+**Vòng đời và chống spam (mục 9.2–9.3):** gom theo (nguồn, hazard, vùng khí hậu) → một cảnh báo nhiều điểm; **leo thang** khi mức tăng hoặc số điểm tăng gấp đôi (≥ 3 điểm); mức không giảm khi đang mở; **kết thúc** khi mọi điểm ra khỏi ngưỡng − biên liên tục thời gian giữ (hysteresis); cập nhật danh sách điểm tối đa 5 phút một lần; thông báo chỉ khi mở / leo thang / kết thúc và không gửi lại cùng mức trong 3 giờ. Thời gian theo `event_time` của số liệu nên phát lại dữ liệu quá khứ vẫn đúng. Khởi động lại thì nạp cảnh báo chưa kết thúc từ DB, không mở trùng. db-sink chỉ ghi đè khi bản mới không cũ hơn và ghi `alert_history` mỗi lần đổi trạng thái/mức.
+
+**Telegram (tuỳ chọn):** thêm vào `.env` rồi `docker compose up -d alert-manager`:
+```
+TELEGRAM_BOT_TOKEN=123456:ABC...      # tạo bot với @BotFather
+TELEGRAM_CHAT_ID=987654321            # nhắn bot 1 tin, mở https://api.telegram.org/bot<TOKEN>/getUpdates để lấy chat.id
+TELEGRAM_SOURCES=open_meteo           # thêm ,replay nếu muốn nhận cả kịch bản thử
+TELEGRAM_MIN_SEVERITY=low
+```
+
+**Chạy thử:**
+```powershell
+docker compose up -d --build                     # thêm alert-manager; db-sink ghi thêm alerts
+python scripts/inject_hazards.py                 # ~15 giây: nắng nóng (mở -> leo thang x3 -> kết thúc), gió mạnh, bụi
+docker compose logs alert-manager --tail 30
+python scripts/check_pipeline.py --hours 12
+```
+Trên web chọn nguồn **Phát lại** → trang **Cảnh báo**: kỳ vọng 1 cảnh báo nắng nóng *Đã kết thúc* (timeline: mở mức thấp → leo thang trung bình → leo thang do lan rộng → leo thang cao → kết thúc), gió giật cấp 8 ở Trung Trung Bộ và không khí rất xấu ở Đồng bằng Bắc Bộ *Đang mở*; toast hiện khi có cảnh báo mới. Dọn: `DELETE FROM alerts WHERE source='replay';`
+
+| Endpoint | Mô tả |
+|---|---|
+| `GET /api/alerts?source=&status=active\|resolved\|all&hours=168&region=` | Cảnh báo đang diễn ra trước, rồi đã kết thúc trong N giờ |
+| `GET /api/alerts/{id}` | Chi tiết + lịch sử đổi trạng thái/mức |
+| `GET /api/alerts/rules` | Ngưỡng đang áp dụng (từ YAML) |
+
+**Giao diện:** trang **Cảnh báo** (5 KPI, danh sách theo trạng thái, chi tiết: tóm tắt, thời lượng, đỉnh, điểm bị ảnh hưởng kèm giá trị hiện tại, bản đồ định vị, timeline vòng đời, chỗ cho Insight Card tuần 10, bảng ngưỡng); **toast** góc phải khi mở / leo thang / kết thúc; KPI đầu tiên ở **Tổng quan** là số cảnh báo đang mở; huy hiệu số cảnh báo trên thanh bên.
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |
@@ -325,6 +372,7 @@ RWAV/
 │   ├── ingestor/                # Open-Meteo realtime -> raw.weather, raw.aqi
 │   ├── qc_processor/            # 6 kiểm tra QC + VN_AQI NowCast -> clean.observations | dlq
 │   ├── db_sink/                 # clean.observations -> observations (COPY + upsert)
+│   ├── alert_manager/           # luật hazard + vòng đời cảnh báo -> topic alerts, Telegram (tuần 8)
 │   ├── anomaly_processor/       # D1, D2, D3, D8 -> topic anomalies (tuần 7)
 │   ├── api/                     # FastAPI: REST + WebSocket (cầu Kafka -> Redis)
 │   └── simulator/               # dữ liệu giả lập theo climatology

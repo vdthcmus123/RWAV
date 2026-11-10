@@ -139,15 +139,18 @@ SEVERITY_ORDER: dict[str, int] = {"info": 0, "low": 1, "medium": 2, "high": 3, "
 
 class Alert(_Message):
     alert_id: UUID = Field(default_factory=uuid4)
+    source: Source = "open_meteo"
     hazard_type: HazardType
     severity: Severity
     status: AlertStatus
-    region: str
+    region: str                            # mã vùng khí hậu (tbb, dbb, ...)
+    title: str = ""                        # tên mức hiện tại, VD "Nắng nóng gay gắt"
     station_ids: list[StationId] = Field(min_length=1)
     started_at: UtcDatetime
     updated_at: UtcDatetime
     resolved_at: UtcDatetime | None = None
     peak_value: float
+    peak_station_id: str | None = None
     summary: str = ""
     trace_id: str | None = None
 

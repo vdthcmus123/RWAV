@@ -9,6 +9,9 @@
   GET  /api/anomalies?source=&hours=24&station_id=&metric=&anomaly_type=&limit=500
   GET  /api/anomalies/heatmap?source=&hours=72
   GET  /api/anomalies/summary?source=&hours=24
+  GET  /api/alerts?source=&status=active|resolved|all&hours=168&region=
+  GET  /api/alerts/rules
+  GET  /api/alerts/{alert_id}
   GET  /api/system/summary
   WS   /ws/live?source=open_meteo|simulator|all
 
@@ -22,8 +25,10 @@ import contextlib
 import json
 import logging
 import os
+import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
@@ -84,7 +89,7 @@ async def lifespan(app: FastAPI):
         await app.state.pool.close()
 
 
-app = FastAPI(title="RWAV API", version="0.8.0", lifespan=lifespan,
+app = FastAPI(title="RWAV API", version="0.9.0", lifespan=lifespan,
               description="Giám sát thời tiết & chất lượng không khí thời gian thực tại Việt Nam")
 app.add_middleware(
     CORSMiddleware,
@@ -231,6 +236,41 @@ async def anomalies_summary(source: Source = "open_meteo", hours: int = Query(24
             "groups": [{"metric": r["metric"], "anomaly_type": r["anomaly_type"], "n": r["n"],
                         "stations": r["stations"],
                         "max_score": round(float(r["max_score"] or 0), 2)} for r in rows]}
+
+
+RULES_PATH = Path(os.environ.get("HAZARD_RULES")
+                  or Path(__file__).resolve().parents[2] / "config" / "hazard_rules.yaml")
+
+
+@app.get("/api/alerts/rules", tags=["alerts"])
+async def alert_rules():
+    """Ngưỡng hazard đang áp dụng (đọc từ config/hazard_rules.yaml, cùng file với alert-manager)."""
+    import yaml
+
+    cfg = yaml.safe_load(RULES_PATH.read_text(encoding="utf-8"))
+    return {"cooldown_minutes": cfg.get("cooldown_minutes"), "hazards": cfg["hazards"]}
+
+
+@app.get("/api/alerts", tags=["alerts"])
+async def alerts(source: Source = "open_meteo", status: Literal["active", "resolved", "all"] = "all",
+                 hours: int = Query(168, ge=1, le=24 * 90), region: str | None = None,
+                 limit: int = Query(200, ge=1, le=2000)):
+    """Cảnh báo: đang diễn ra (open/escalated) trước, rồi các cảnh báo đã kết thúc trong `hours` giờ."""
+    args = [source, hours, limit] + ([region] if region else [])
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(q.alerts_sql(status, region is not None), *args)
+    return {"source": source, "items": [q.alert_row_to_json(r) for r in rows]}
+
+
+@app.get("/api/alerts/{alert_id}", tags=["alerts"])
+async def alert_detail(alert_id: uuid.UUID):
+    """Chi tiết cảnh báo + lịch sử đổi trạng thái/mức (timeline vòng đời)."""
+    async with app.state.pool.acquire() as conn:
+        row = await conn.fetchrow(q.SQL_ALERT_ONE, alert_id)
+        if row is None:
+            raise HTTPException(404, "Không có cảnh báo này")
+        hist = await conn.fetch(q.SQL_ALERT_HISTORY, alert_id)
+    return {**q.alert_row_to_json(row), "history": [q.history_row_to_json(h) for h in hist]}
 
 
 @app.get("/api/system/summary", tags=["system"])

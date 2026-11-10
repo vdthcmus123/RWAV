@@ -168,3 +168,51 @@ export interface AnomalySummary {
   hours: number;
   groups: { metric: string; anomaly_type: AnomalyType; n: number; stations: number; max_score: number }[];
 }
+
+export type Severity = "info" | "low" | "medium" | "high" | "extreme";
+export type AlertStatus = "open" | "escalated" | "resolved";
+export type HazardType = "heat" | "cold" | "heavy_rain" | "strong_wind" | "air_quality" | "storm" | "anomaly";
+
+export interface AlertItem {
+  alert_id: string;
+  source: string;
+  hazard_type: HazardType;
+  severity: Severity;
+  status: AlertStatus;
+  region: string;
+  title: string;
+  station_ids: string[];
+  started_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+  peak_value: number | null;
+  peak_station_id: string | null;
+  summary: string;
+}
+
+export interface AlertHistory {
+  changed_at: string;
+  old_status: AlertStatus | null;
+  new_status: AlertStatus;
+  old_severity: Severity | null;
+  new_severity: Severity;
+}
+
+export interface AlertDetail extends AlertItem {
+  history: AlertHistory[];
+}
+
+export interface HazardRuleCfg {
+  label: string;
+  input: string;
+  unit: string;
+  direction: "high" | "low";
+  margin: number;
+  hold_minutes: number;
+  levels: { threshold: number; severity: Severity; label: string }[];
+}
+
+export interface HazardRules {
+  cooldown_minutes: number;
+  hazards: Record<string, HazardRuleCfg>;
+}

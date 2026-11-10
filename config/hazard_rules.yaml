@@ -1,0 +1,93 @@
+# Ngưỡng cảnh báo nguy hiểm (tầng 3 của mục 8.1 RWAV.md) — alert-manager và API đọc file này.
+# Nguồn: QĐ 18/2021/QĐ-TTg (nắng nóng, rét đậm/rét hại, mưa lớn, cấp gió Beaufort),
+#        QĐ 1459/QĐ-TCMT (VN_AQI). Sửa file rồi `docker compose restart alert-manager api` để áp dụng.
+#
+# Mỗi hazard:
+#   input      biến đầu vào: số liệu tức thời (temperature_2m, wind_gusts_10m, aqi) hoặc chỉ số 24 giờ tính từ DB
+#              (temp_mean_24h, precip_sum_24h) hoặc anomaly_persistent (từ topic anomalies)
+#   direction  high: càng lớn càng nguy hiểm · low: càng nhỏ càng nguy hiểm
+#   levels     các mức tăng dần; giá trị chạm `threshold` (>= với high, <= với low) là vào mức
+#   margin, hold_minutes  hysteresis: chỉ kết thúc khi giá trị ra khỏi (ngưỡng thấp nhất ∓ margin) liên tục hold_minutes
+#   expire_minutes        (tuỳ chọn) không còn tín hiệu sau chừng này phút thì coi như hết (dùng cho hazard theo sự kiện)
+
+grouping: region            # gom cảnh báo theo (nguồn, hazard, vùng khí hậu)
+cooldown_minutes: 180       # không gửi lại thông báo cùng mức trong 3 giờ (mục 9.3)
+min_update_minutes: 5       # cập nhật danh sách điểm/đỉnh của một cảnh báo tối đa mỗi 5 phút (theo event_time)
+spread_factor: 2            # số điểm bị ảnh hưởng tăng gấp đôi (và >= 3 điểm) -> leo thang do lan rộng
+
+# Mưa: giá trị precipitation của từng nguồn là lượng mưa trong bước (amount) hay cường độ mm/giờ (rate)
+precip_mode:
+  open_meteo: amount
+  replay: amount
+  simulator: rate
+
+hazards:
+  heat:
+    label: Nắng nóng
+    input: temperature_2m
+    unit: "°C"
+    direction: high
+    margin: 1.0
+    hold_minutes: 120
+    levels:
+      - {threshold: 35, severity: low, label: Nắng nóng}
+      - {threshold: 37, severity: medium, label: Nắng nóng gay gắt}
+      - {threshold: 39, severity: high, label: Nắng nóng đặc biệt gay gắt}
+
+  cold:
+    label: Rét
+    input: temp_mean_24h
+    unit: "°C"
+    direction: low
+    margin: 1.0
+    hold_minutes: 120
+    levels:
+      - {threshold: 15, severity: medium, label: Rét đậm}
+      - {threshold: 13, severity: high, label: Rét hại}
+
+  heavy_rain:
+    label: Mưa lớn
+    input: precip_sum_24h
+    unit: mm/24h
+    direction: high
+    margin: 10
+    hold_minutes: 120
+    levels:
+      - {threshold: 50, severity: medium, label: Mưa lớn}
+      - {threshold: 100, severity: high, label: Mưa rất lớn}
+
+  strong_wind:
+    label: Gió mạnh
+    input: wind_gusts_10m
+    unit: km/h
+    direction: high
+    margin: 10
+    hold_minutes: 120
+    levels:
+      - {threshold: 62, severity: medium, label: Gió giật cấp 8}
+      - {threshold: 89, severity: high, label: Gió giật cấp 10}
+
+  air_quality:
+    label: Ô nhiễm không khí
+    input: aqi
+    unit: AQI
+    direction: high
+    margin: 10
+    hold_minutes: 120
+    levels:
+      - {threshold: 151, severity: medium, label: Không khí xấu}
+      - {threshold: 201, severity: high, label: Không khí rất xấu}
+      - {threshold: 301, severity: extreme, label: Không khí nguy hại}
+
+  anomaly:
+    label: Bất thường kéo dài
+    input: anomaly_persistent   # |z| của sự kiện persistent kéo dài >= 24 giờ
+    unit: "|z|"
+    direction: high
+    min_hours: 24
+    margin: 0
+    hold_minutes: 0
+    expire_minutes: 420         # D8 phát lại mỗi 6 giờ -> quá 7 giờ không có sự kiện mới thì kết thúc
+    levels:
+      - {threshold: 2, severity: info, label: Bất thường kéo dài}
+      - {threshold: 3, severity: low, label: Bất thường mạnh kéo dài}

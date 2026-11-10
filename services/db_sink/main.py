@@ -1,7 +1,7 @@
 """db-sink: Kafka -> TimescaleDB.
 
-- Đọc SINK_TOPICS (mặc định clean.observations — dữ liệu đã qua qc-processor — và anomalies).
-  clean.observations -> bảng observations; anomalies -> bảng anomaly_events.
+- Đọc SINK_TOPICS (mặc định clean.observations — dữ liệu đã qua qc-processor —, anomalies và alerts).
+  clean.observations -> observations; anomalies -> anomaly_events; alerts -> alerts + alert_history.
 - Gom lô tối đa SINK_BATCH_MAX bản ghi hoặc SINK_BATCH_MS mili-giây.
 - Bản ghi không parse được / trạm lạ -> topic dlq kèm lý do.
 - Commit offset CHỈ SAU KHI ghi DB thành công (at-least-once). Ghi lặp không sinh trùng nhờ upsert
@@ -23,15 +23,16 @@ from pydantic import ValidationError
 
 from rwav_common.kafka import create_consumer, create_producer, send_to_dlq
 from rwav_common.logging import setup_logging
-from rwav_common.schemas import AnomalyEvent, Observation, utcnow
+from rwav_common.schemas import Alert, AnomalyEvent, Observation, utcnow
 from rwav_common.settings import get_settings
 from services.db_sink.writer import ObservationWriter, merge_batch
 
 log = logging.getLogger("db-sink")
 
-TOPICS = [t.strip() for t in os.environ.get("SINK_TOPICS", "clean.observations,anomalies").split(",")
+TOPICS = [t.strip() for t in os.environ.get("SINK_TOPICS", "clean.observations,anomalies,alerts").split(",")
           if t.strip()]
 ANOMALY_TOPIC = "anomalies"
+ALERT_TOPIC = "alerts"
 GROUP = os.environ.get("SINK_GROUP", "db-sink")
 BATCH_MAX = int(os.environ.get("SINK_BATCH_MAX") or 500)
 BATCH_MS = int(os.environ.get("SINK_BATCH_MS") or 1000)
@@ -88,7 +89,15 @@ async def main_async() -> None:
                 continue
             good: list[Observation] = []
             anomalies: list[AnomalyEvent] = []
+            alerts: list[Alert] = []
             for rec in records:
+                if rec.topic == ALERT_TOPIC:
+                    try:
+                        alerts.append(Alert.model_validate_json(rec.value))
+                    except (ValidationError, ValueError) as e:
+                        await send_to_dlq(producer, rec, e, stage="db-sink:alert")
+                        stats.dlq += 1
+                    continue
                 if rec.topic == ANOMALY_TOPIC:
                     try:
                         anomalies.append(AnomalyEvent.model_validate_json(rec.value))
@@ -112,6 +121,7 @@ async def main_async() -> None:
                 try:
                     stats.written += await writer.write(rows)
                     stats.anomalies += await writer.write_anomalies(anomalies)
+                    await writer.write_alerts(alerts)
                     break
                 except Exception as e:  # noqa: BLE001 — giữ offset, thử lại tới khi DB ổn
                     wait = min(30, 2 ** min(attempt, 5)) + random.random()
