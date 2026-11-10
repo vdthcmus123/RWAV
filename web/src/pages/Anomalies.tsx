@@ -26,7 +26,7 @@ export function Anomalies() {
   return (
     <div className="space-y-3 p-3">
       <div className="flex items-center gap-1 border-b border-white/[0.06]">
-        {([["events", "Sự kiện", "/anomalies"], ["eval", "Đánh giá detector", "/anomalies/eval"]] as const).map(([k, label, to]) => (
+        {([["events", "Sự kiện", "/anomalies"], ["eval", "Độ chính xác", "/anomalies/eval"]] as const).map(([k, label, to]) => (
           <button key={k} onClick={() => navigate(to)}
             className={`-mb-px border-b-2 px-3 py-2 text-sm transition ${tab === k ? "border-sky-400 text-slate-50" : "border-transparent text-slate-400 hover:text-slate-200"}`}>
             {label}
