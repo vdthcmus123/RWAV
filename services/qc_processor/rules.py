@@ -61,7 +61,7 @@ SPATIAL_WINDOW = timedelta(minutes=90)
 LAPSE_C_PER_M = 0.0065
 SPATIAL_TEMP_MIN_C = 6.0          # ngưỡng tối thiểu (°C) sau hiệu chỉnh độ cao
 SPATIAL_PM_RATIO = 4.0            # cao gấp > 4 lần trung vị lân cận ...
-SPATIAL_PM_MIN_DIFF = 50.0        # ... và chênh > 50 µg/m³ (thấp hơn lân cận thì không xét: đảo/núi sạch là bình thường)
+SPATIAL_PM_MIN_DIFF = 50.0        # ... và chênh > 50 µg/m³ (thấp hơn lân cận: không xét, đảo/núi sạch là bình thường)
 FUTURE_TOLERANCE = timedelta(minutes=10)
 DUP_CACHE = 300_000
 AQ_METRICS = {"pm2_5", "pm10", "aqi"}
@@ -116,6 +116,12 @@ class QualityControl:
         self.seen: OrderedDict[tuple, None] = OrderedDict()
         self.compute_aqi = compute_aqi
         self.pm_buckets: dict[tuple[str, str, str], HourlyBuckets] = {}
+
+    def reset_source(self, source: str) -> int:
+        """Quên trạng thái của một nguồn (replay bắt đầu lại: các thời điểm cũ không bị coi là trùng)."""
+        from rwav_common.clock import drop_source_keys
+
+        return sum(drop_source_keys(d, source) for d in (self.track, self.latest, self.seen, self.pm_buckets))
 
     # ---------------------------------------------------------------- từng kiểm tra
     def _range(self, metrics: dict, reasons: list[str]) -> dict:

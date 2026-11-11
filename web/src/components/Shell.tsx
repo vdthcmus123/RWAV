@@ -2,9 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { useNow, useStations } from "../lib/hooks";
-import { ago } from "../lib/metrics";
+import { ago, fmtNumber } from "../lib/metrics";
 import { href, useRoute } from "../lib/router";
-import type { Source } from "../lib/types";
+import type { ReplayState, Source } from "../lib/types";
 import { useStore } from "../store";
 import { Icon, type IconName } from "./Icons";
 import { ExplainDrawer } from "./ExplainDrawer";
@@ -30,8 +30,8 @@ export const NAV: NavItem[] = [
   { path: "/anomalies", label: "Bất thường", icon: "anomaly", group: "Thông minh", title: "Anomaly Explorer", desc: "Bất thường so với khí hậu nền theo vị trí – mùa – giờ (D1–D8, ensemble) và bảng đánh giá detector" },
   { path: "/alerts", label: "Cảnh báo", icon: "alert", group: "Thông minh", title: "Cảnh báo", desc: "Cảnh báo nguy hiểm theo ngưỡng chính thức, vòng đời Mở → Leo thang → Kết thúc" },
   { path: "/analyst", label: "AI Analyst", icon: "ai", group: "Thông minh", title: "AI Analyst", desc: "Hỏi đáp tiếng Việt trên dữ liệu live, mọi con số có bằng chứng" },
-  { path: "/replay", label: "Replay & Giả lập", icon: "replay", group: "Thông minh", title: "Replay & Simulator", desc: "Phát lại sự kiện lịch sử và bơm bất thường có nhãn", soon: "T12" },
-  { path: "/system", label: "Hệ thống", icon: "system", group: "Vận hành", title: "Sức khoẻ hệ thống", desc: "Trạng thái pipeline Kafka → QC → TimescaleDB → API, luồng realtime" },
+  { path: "/replay", label: "Replay & Giả lập", icon: "replay", group: "Thông minh", title: "Phát lại & Giả lập", desc: "Phát lại sự kiện thời tiết lịch sử qua toàn bộ pipeline và bơm bất thường có nhãn" },
+  { path: "/system", label: "Hệ thống", icon: "system", group: "Vận hành", title: "Sức khoẻ hệ thống", desc: "Thông lượng Kafka, consumer lag, độ trễ end-to-end, trạng thái service và AI" },
 ];
 
 export function activeNav(path: string): NavItem {
@@ -64,7 +64,7 @@ function Logo({ size = 40 }: { size?: number }) {
 function StatusCard({ collapsed }: { collapsed: boolean }) {
   const { ws, lastMessageAt, source, latest } = useStore();
   const { data: stations } = useStations();
-  const now = useNow(1000);
+  useNow(1000);
   const reporting = Object.keys(latest).length;
   const dot = ws === "open" ? "bg-emerald-400" : ws === "connecting" ? "bg-amber-400" : "bg-rose-500";
   const text = ws === "open" ? "Đang nhận realtime" : ws === "connecting" ? "Đang kết nối…" : "Mất kết nối";
@@ -81,7 +81,7 @@ function StatusCard({ collapsed }: { collapsed: boolean }) {
       <dl className="mt-2.5 grid grid-cols-2 gap-y-1.5 text-[11.5px]">
         <dt className="text-slate-500">Nguồn</dt><dd className="text-right text-slate-300">{source === "simulator" ? "Giả lập" : source === "replay" ? "Phát lại" : "Open-Meteo"}</dd>
         <dt className="text-slate-500">Điểm có số liệu</dt><dd className="text-right tabular-nums text-slate-300">{reporting}/{stations?.length ?? "–"}</dd>
-        <dt className="text-slate-500">Bản tin cuối</dt><dd className="text-right text-slate-300">{lastMessageAt ? ago(new Date(lastMessageAt).toISOString(), now) : "–"}</dd>
+        <dt className="text-slate-500">Bản tin cuối</dt><dd className="text-right text-slate-300">{lastMessageAt ? ago(new Date(lastMessageAt).toISOString(), Date.now()) : "–"}</dd>
       </dl>
     </div>
   );
@@ -157,18 +157,55 @@ function Sidebar() {
 const SOURCES: { key: Source; label: string; hint: string }[] = [
   { key: "open_meteo", label: "Dữ liệu thật", hint: "Open-Meteo, cập nhật 15–60 phút" },
   { key: "simulator", label: "Giả lập", hint: "Simulator, mỗi 10 giây (docker compose --profile sim up -d simulator)" },
-  { key: "replay", label: "Phát lại", hint: "Dữ liệu phát lại / bơm kịch bản thử (scripts/inject_anomalies.py)" },
+  { key: "replay", label: "Phát lại", hint: "Sự kiện lịch sử phát lại qua pipeline (trang Phát lại & Giả lập)" },
 ];
 
 const clock = new Intl.DateTimeFormat("vi-VN", {
   timeZone: "Asia/Ho_Chi_Minh", weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
 });
 
+const replayFmt = new Intl.DateTimeFormat("vi-VN", {
+  timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit",
+});
+const REPLAY_STATUS: Record<string, string> = {
+  idle: "chưa phát", loading: "đang chuẩn bị", warmup: "khởi động", playing: "đang phát", paused: "tạm dừng",
+  finished: "đã phát xong", stopped: "đã dừng", error: "lỗi",
+};
+
+export function replayLabel(r: ReplayState | null, clock: string | null): string {
+  const t = r?.clock ?? clock;
+  if (!t) return "chưa có dữ liệu phát lại";
+  return `${r?.name ? r.name + " · " : ""}${replayFmt.format(new Date(t))}`;
+}
+
+/** Khi xem nguồn "Phát lại": theo dõi đồng hồ của sự kiện để "x phút trước", "24 giờ qua" tính theo nó. */
+function ReplayPill() {
+  const source = useStore((s) => s.source);
+  const replay = useStore((s) => s.replay);
+  const setReplay = useStore((s) => s.setReplay);
+  const q = useQuery({ queryKey: ["replay-status"], queryFn: api.replay, refetchInterval: source === "replay" ? 10_000 : false, enabled: source === "replay" });
+  useEffect(() => {
+    if (q.data) setReplay(q.data.state, q.data.clock);
+  }, [q.data, setReplay]);
+  if (source !== "replay") return null;
+  const st = replay?.status ?? "idle";
+  const live = st === "playing" || st === "warmup";
+  return (
+    <a href={href("/replay")} title="Đang xem dữ liệu phát lại — bấm để điều khiển"
+      className="hidden items-center gap-2 rounded-lg border border-violet-400/30 bg-violet-500/10 px-2.5 py-1 text-xs text-violet-100 hover:bg-violet-500/20 md:flex">
+      <span className={`h-2 w-2 rounded-full ${live ? "animate-pulse bg-violet-300" : "bg-violet-400/50"}`} />
+      <span className="max-w-[320px] truncate tabular-nums">{replayLabel(replay, q.data?.clock ?? null)}</span>
+      <span className="text-violet-300/80">· {REPLAY_STATUS[st] ?? st}{live && replay?.speed ? ` ×${fmtNumber(replay.speed, 0)}` : ""}</span>
+    </a>
+  );
+}
+
 function Topbar() {
   const { path } = useRoute();
   const nav = activeNav(path);
   const { source, setSource } = useStore();
-  const now = useNow(1000);
+  useNow(1000);
+  const now = Date.now();
   return (
     <header className="flex h-14 shrink-0 items-center gap-4 border-b border-white/[0.06] bg-ink-950/80 px-5 backdrop-blur">
       <div className="min-w-0">
@@ -176,6 +213,7 @@ function Topbar() {
         <p className="truncate text-[11.5px] text-slate-400">{nav.desc}</p>
       </div>
       <div className="ml-auto flex items-center gap-4">
+        <ReplayPill />
         <Segmented label="Nguồn dữ liệu" value={source} onChange={setSource} options={SOURCES} />
         <span className="hidden text-xs tabular-nums text-slate-400 lg:inline">{clock.format(now)}</span>
       </div>

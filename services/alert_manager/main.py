@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -21,6 +22,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from rwav_common.clock import ensure_clock
 from rwav_common.kafka import create_consumer, create_producer, send_model
 from rwav_common.logging import setup_logging
 from rwav_common.schemas import Alert, AnomalyEvent, Observation
@@ -48,21 +50,24 @@ ENSURE_SCHEMA = [
     "ALTER TABLE alerts ADD COLUMN IF NOT EXISTS peak_station_id TEXT",
 ]
 
+# Tổng hợp 24 giờ tính tới "bây giờ" của nguồn (replay: đồng hồ phát lại — rwav_common/clock.py)
 SQL_24H = """
-SELECT source, station_id,
+SELECT station_id,
        count(temp_avg) AS temp_hours, avg(temp_avg) AS temp_mean_24h,
        count(precip_sum) AS precip_hours, sum(precip_sum) AS precip_amount_24h
 FROM obs_hourly
-WHERE bucket > now() - INTERVAL '24 hours'
-GROUP BY 1, 2
+WHERE source = $1 AND bucket > rwav_now($1) - INTERVAL '24 hours' AND bucket <= rwav_now($1)
+GROUP BY 1
 """
 # nguồn có precipitation là cường độ mm/giờ: tổng 24h = Σ (trung bình cường độ trong từng giờ)
 SQL_RATE_24H = """
 SELECT station_id, sum(a) AS precip_rate_24h, count(*) AS hours FROM (
   SELECT station_id, date_trunc('hour', event_time) AS h, avg(precipitation) AS a
-  FROM observations WHERE source = $1 AND event_time > now() - INTERVAL '24 hours' AND precipitation IS NOT NULL
+  FROM observations WHERE source = $1 AND event_time > rwav_now($1) - INTERVAL '24 hours'
+    AND event_time <= rwav_now($1) AND precipitation IS NOT NULL
   GROUP BY 1, 2) x GROUP BY 1
 """
+REPLAY_INTERVAL_S = int(os.environ.get("ALERT_REPLAY_INTERVAL_S") or 15)
 
 
 class App:
@@ -85,6 +90,7 @@ class App:
         try:
             for ddl in ENSURE_SCHEMA:
                 await conn.execute(ddl)
+            await ensure_clock(conn)
             rows = await conn.fetch("SELECT * FROM alerts WHERE status <> 'resolved'")
         finally:
             await conn.close()
@@ -127,44 +133,70 @@ class App:
                                   extra={"hours": ev.detectors.get("d8_hours", 0)})
 
     async def periodic(self) -> None:
-        """Mỗi DB_INTERVAL_S: hazard theo 24 giờ (rét, mưa lớn) + kết thúc hazard theo sự kiện đã quá hạn."""
+        """Hazard theo 24 giờ (rét, mưa lớn) + kết thúc hazard theo sự kiện đã quá hạn.
+        Nguồn thường: mỗi DB_INTERVAL_S theo giờ máy. Nguồn replay: mỗi REPLAY_INTERVAL_S khi đồng hồ phát lại
+        đã tiến (phát ×360 thì 5 phút thật = 30 giờ dữ liệu, cần tính dày hơn)."""
+        last_full = 0.0
+        last_replay_clock = None
         while True:
             try:
-                now = datetime.now(UTC)
+                due = []
+                if time.monotonic() - last_full >= DB_INTERVAL_S:
+                    due += [s for s in SOURCES if s != "replay"]
+                    last_full = time.monotonic()
                 conn = await self.db()
                 try:
-                    rows = await conn.fetch(SQL_24H)
-                    rate = {}
-                    for src, mode in self.rules.precip_mode.items():
-                        if mode == "rate":
-                            rate[src] = {r["station_id"]: r for r in await conn.fetch(SQL_RATE_24H, src)}
+                    clock = await conn.fetchval("SELECT clock FROM source_clock WHERE source = 'replay'")
+                    if clock is not None and clock != last_replay_clock:
+                        due.append("replay")
+                        last_replay_clock = clock
+                    alerts, notices = [], []
+                    for src in due:
+                        now = clock if src == "replay" else datetime.now(UTC)
+                        a, n = await self.check_24h(conn, src, now)
+                        alerts += a
+                        notices += n
                 finally:
                     await conn.close()
-                alerts, notices = [], []
-                for r in rows:
-                    src, sid = r["source"], r["station_id"]
-                    if r["temp_hours"] >= 18 and r["temp_mean_24h"] is not None:
-                        a, n = self.engine.update(src, "temp_mean_24h", sid, float(r["temp_mean_24h"]), now)
-                        alerts += a
-                        notices += n
-                    if self.rules.precip_mode.get(src, "amount") == "rate":
-                        rr = rate.get(src, {}).get(sid)
-                        p, hours = (None, 0) if rr is None else (rr["precip_rate_24h"], rr["hours"])
-                    else:
-                        p, hours = r["precip_amount_24h"], r["precip_hours"]
-                    if p is not None and hours >= 12:
-                        a, n = self.engine.update(src, "precip_sum_24h", sid, float(p), now)
-                        alerts += a
-                        notices += n
-                for src in SOURCES:
-                    a, n = self.engine.tick(src, now)
-                    alerts += a
-                    notices += n
                 await self.emit(alerts, notices)
                 await self.producer.flush()
             except Exception as e:  # noqa: BLE001
                 log.warning("Vòng tính hazard 24 giờ lỗi: %s", e)
-            await asyncio.sleep(DB_INTERVAL_S)
+            await asyncio.sleep(REPLAY_INTERVAL_S)
+
+    async def check_24h(self, conn, src: str, now: datetime):
+        rows = await conn.fetch(SQL_24H, src)
+        rate = {}
+        if self.rules.precip_mode.get(src, "amount") == "rate":
+            rate = {r["station_id"]: r for r in await conn.fetch(SQL_RATE_24H, src)}
+        alerts, notices = [], []
+        for r in rows:
+            sid = r["station_id"]
+            if r["temp_hours"] >= 18 and r["temp_mean_24h"] is not None:
+                a, n = self.engine.update(src, "temp_mean_24h", sid, float(r["temp_mean_24h"]), now)
+                alerts += a
+                notices += n
+            if self.rules.precip_mode.get(src, "amount") == "rate":
+                rr = rate.get(sid)
+                p, hours = (None, 0) if rr is None else (rr["precip_rate_24h"], rr["hours"])
+            else:
+                p, hours = r["precip_amount_24h"], r["precip_hours"]
+            if p is not None and hours >= 12:
+                a, n = self.engine.update(src, "precip_sum_24h", sid, float(p), now)
+                alerts += a
+                notices += n
+        a, n = self.engine.tick(src, now)
+        return alerts + a, notices + n
+
+    def handle_control(self, raw: bytes) -> None:
+        """Lệnh {"type": "source.reset", "source": "replay"}: replayer bắt đầu phát lại -> quên trạng thái cũ."""
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            return
+        if msg.get("type") == "source.reset" and msg.get("source"):
+            n = self.engine.reset_source(str(msg["source"]))
+            log.info("Xoá trạng thái nguồn %s (%d mục) theo lệnh control", msg["source"], n)
 
     async def run(self) -> None:
         for attempt in range(1, 31):
@@ -175,7 +207,7 @@ class App:
                 log.warning("Chưa kết nối được DB (lần %d): %s", attempt, e)
                 await asyncio.sleep(2)
         self.producer = await create_producer()
-        consumer = await create_consumer([Topic.CLEAN_OBSERVATIONS, Topic.ANOMALIES], group_id=GROUP,
+        consumer = await create_consumer([Topic.CLEAN_OBSERVATIONS, Topic.ANOMALIES, Topic.CONTROL], group_id=GROUP,
                                          auto_offset_reset=OFFSET_RESET)
         bg = asyncio.create_task(self.periodic())
         log.info("alert-manager chạy: %d hazard (%s), Telegram %s", len(self.rules.hazards),
@@ -187,6 +219,9 @@ class App:
                 for records in batch.values():
                     for rec in records:
                         self.counts["in"] += 1
+                        if rec.topic == Topic.CONTROL:
+                            self.handle_control(rec.value)
+                            continue
                         try:
                             if rec.topic == Topic.ANOMALIES:
                                 a, n = self.handle_anomaly(AnomalyEvent.model_validate_json(rec.value))

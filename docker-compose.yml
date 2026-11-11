@@ -193,6 +193,7 @@ services:
       SERVICE_NAME: alert-manager
       ALERT_OFFSET_RESET: ${ALERT_OFFSET_RESET:-latest}
       ALERT_DB_INTERVAL_S: ${ALERT_DB_INTERVAL_S:-300}
+      ALERT_REPLAY_INTERVAL_S: ${ALERT_REPLAY_INTERVAL_S:-15}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_SOURCES: ${TELEGRAM_SOURCES:-open_meteo}
@@ -262,6 +263,50 @@ services:
       SIM_INTERVAL_S: ${SIM_INTERVAL_S:-10}
       SIM_INJECT_PER_HOUR: ${SIM_INJECT_PER_HOUR:-0}   # > 0: bơm bất thường có nhãn (tuần 9), VD 6
 
+  # Tuần 12: phát lại sự kiện lịch sử (bão Yagi, nắng nóng 2023...) — chờ lệnh từ trang "Phát lại & Giả lập"
+  replayer:
+    <<: [*restart, *app]
+    container_name: rwav-replayer
+    command: ["python", "-m", "services.replayer"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: replayer
+    volumes:
+      - ./config:/app/config:ro
+      - ./data/history:/app/data/history:ro
+
+  # Tuần 12: Prometheus + Grafana (tuỳ chọn): docker compose --profile monitoring up -d
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: rwav-prometheus
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom-data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: rwav-grafana
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    depends_on: [prometheus]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/rwav.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+
 volumes:
   kafka-data:
   tsdb-data:
+  prom-data:

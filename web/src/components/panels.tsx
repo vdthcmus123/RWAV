@@ -365,7 +365,7 @@ export function LiveFeed({ stations }: { stations: Station[] }) {
               <a href={`#/station/${r.station_id}`} className="min-w-0 flex-1 truncate text-slate-200 hover:underline">{s?.name ?? r.station_id}
                 <span className="text-slate-500"> · {s?.province}</span></a>
               {r.qc_flag === "suspect" && <span className="rounded bg-amber-400/15 px-1 text-[10px] text-amber-300">QC</span>}
-              <span className="shrink-0 text-[11px] text-slate-500">{ago(new Date(r.at).toISOString(), now)}</span>
+              <span className="shrink-0 text-[11px] text-slate-500">{ago(new Date(r.at).toISOString(), Date.now())}</span>
             </div>
             <p className="truncate pl-3.5 tabular-nums text-slate-400">
               {r.kind === "air" ? <>PM2.5 {fmtNumber(m.pm2_5, 0)} µg/m³ · AQI {fmtNumber(m.aqi, 0)}</>

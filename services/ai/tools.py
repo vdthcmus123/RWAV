@@ -145,6 +145,17 @@ class ToolRegistry:
         self.log.append({"tool": name, "args": args, "result": result})
         return result
 
+    async def clock(self, source: str | None = None) -> datetime:
+        """'Bây giờ' của nguồn: giờ máy, hoặc đồng hồ phát lại với nguồn replay (rwav_common/clock.py)."""
+        src = self._src(source)
+        if src != "replay" or self.db is None:
+            return datetime.now(UTC)
+        try:
+            t = await self.db.fetchval("SELECT rwav_now($1)", src)
+        except Exception:  # noqa: BLE001
+            t = None
+        return t or datetime.now(UTC)
+
     def station_label(self, sid: str) -> str:
         s = self.by_id.get(sid)
         return f"{s.name} ({sid})" if s else sid
@@ -259,7 +270,7 @@ class ToolRegistry:
         if col is None:
             return {"error": f"{metric} không có tổng hợp theo {bucket}"}
         view = "obs_hourly" if bucket == "hour" else "obs_daily"
-        t_end = parse_time(end) or datetime.now(UTC)
+        t_end = parse_time(end) or await self.clock(src)
         rows = await self.db.fetch(
             f"SELECT bucket, {col} AS v FROM {view} WHERE station_id = $1 AND source = $2 "
             f"AND bucket > $4::timestamptz - make_interval(hours => $3::int) AND bucket <= $4::timestamptz "
@@ -298,12 +309,13 @@ class ToolRegistry:
         elif period == "24h":
             row = await self.db.fetchrow(
                 f"SELECT avg({col}) AS v, max(event_time) AS t, count(*) AS n FROM observations "
-                f"WHERE station_id = $1 AND source = $2 AND event_time > now() - interval '24 hours' "
+                f"WHERE station_id = $1 AND source = $2 AND event_time > rwav_now($2) - interval '24 hours' "
                 f"AND {col} IS NOT NULL", st.station_id, src)
         else:
             row = await self.db.fetchrow(
                 f"SELECT {col} AS v, event_time AS t FROM observations WHERE station_id = $1 AND source = $2 "
-                f"AND {col} IS NOT NULL AND event_time > now() - interval '6 hours' ORDER BY event_time DESC LIMIT 1",
+                f"AND {col} IS NOT NULL AND event_time > rwav_now($2) - interval '6 hours' "
+                f"ORDER BY event_time DESC LIMIT 1",
                 st.station_id, src)
         if row is None or row["v"] is None:
             return {"station": self.station_label(st.station_id), "metric": metric, "note": "chưa có số liệu"}
@@ -354,7 +366,7 @@ class ToolRegistry:
             ids = [s.station_id for s in self.stations if s.region_code == self.by_id[ids[0]].region_code]
         rows = await self.db.fetch(
             "SELECT station_id, event_time, metric, value, expected, deviation, anomaly_type FROM anomaly_events "
-            "WHERE source = $1 AND event_time > now() - make_interval(hours => $2) "
+            "WHERE source = $1 AND event_time > rwav_now($1) - make_interval(hours => $2) "
             "AND ($3::text[] IS NULL OR station_id = ANY($3)) AND ($4::text IS NULL OR metric = $4) "
             "ORDER BY event_time DESC LIMIT 20", src, max(1, min(int(hours), 720)), ids, metric)
         return {"source": src, "hours": hours, "count": len(rows), "events": [
@@ -435,7 +447,7 @@ class ToolRegistry:
             ids = [s.station_id for s in self.stations if s.region_code == got[0].region_code]
         rows = await self.db.fetch(
             f"SELECT station_id, {agg}({col}) AS v FROM obs_hourly WHERE source = $1 "
-            f"AND bucket > now() - make_interval(hours => $2) AND {col} IS NOT NULL "
+            f"AND bucket > rwav_now($1) - make_interval(hours => $2) AND {col} IS NOT NULL "
             f"AND ($3::text[] IS NULL OR station_id = ANY($3)) GROUP BY 1 "
             f"ORDER BY 2 {'ASC' if agg == 'min' else 'DESC'} "
             f"LIMIT $4", src, max(1, min(int(hours), 720)), ids, max(1, min(int(n), 15)))
@@ -508,15 +520,15 @@ SQL_CURRENT = """
 WITH w AS (
   SELECT DISTINCT ON (station_id) station_id, event_time, temperature_2m, relative_humidity, wind_speed_10m,
          wind_gusts_10m, surface_pressure
-  FROM observations WHERE source = $1 AND station_id = ANY($2) AND event_time > now() - interval '6 hours'
+  FROM observations WHERE source = $1 AND station_id = ANY($2) AND event_time > rwav_now($1) - interval '6 hours'
     AND temperature_2m IS NOT NULL ORDER BY station_id, event_time DESC
 ), a AS (
   SELECT DISTINCT ON (station_id) station_id, pm2_5, aqi FROM observations
-  WHERE source = $1 AND station_id = ANY($2) AND event_time > now() - interval '6 hours' AND pm2_5 IS NOT NULL
+  WHERE source = $1 AND station_id = ANY($2) AND event_time > rwav_now($1) - interval '6 hours' AND pm2_5 IS NOT NULL
   ORDER BY station_id, event_time DESC
 ), p AS (
   SELECT station_id, sum(precipitation) AS precip_1h FROM observations
-  WHERE source = $1 AND station_id = ANY($2) AND event_time > now() - interval '1 hour' GROUP BY 1
+  WHERE source = $1 AND station_id = ANY($2) AND event_time > rwav_now($1) - interval '1 hour' GROUP BY 1
 )
 SELECT w.*, a.pm2_5, a.aqi, p.precip_1h FROM w LEFT JOIN a USING (station_id) LEFT JOIN p USING (station_id)
 ORDER BY w.station_id

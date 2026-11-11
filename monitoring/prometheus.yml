@@ -1,0 +1,9 @@
+# Prometheus của RWAV (tuần 12): lấy số liệu từ API (/metrics), API tự đo Kafka và DB (services/api/monitor.py)
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+scrape_configs:
+  - job_name: rwav-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]

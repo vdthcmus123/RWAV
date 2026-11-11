@@ -1,4 +1,5 @@
 // Nhãn, màu và biểu tượng cho cảnh báo (tuần 8). Màu mức độ là bảng "status" dành riêng — luôn đi kèm chữ + biểu tượng.
+import { nowMs } from "./metrics";
 import type { AlertStatus, HazardType, Severity } from "./types";
 
 export const SEVERITY: Record<Severity, { label: string; color: string; bg: string; rank: number }> = {
@@ -34,7 +35,7 @@ export function HazardIcon({ type, size = 18, color = "currentColor" }: { type: 
 }
 
 export function durationText(fromIso: string, toIso?: string | null): string {
-  const ms = (toIso ? new Date(toIso).getTime() : Date.now()) - new Date(fromIso).getTime();
+  const ms = (toIso ? new Date(toIso).getTime() : nowMs()) - new Date(fromIso).getTime();
   const m = Math.max(0, Math.round(ms / 60000));
   if (m < 60) return `${m} phút`;
   const h = Math.floor(m / 60);

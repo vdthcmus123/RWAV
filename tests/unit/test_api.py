@@ -115,7 +115,7 @@ def test_api_anomaly_type_literal_matches_schema():
 # ------------------------------------------------------------------ tuần 8: cảnh báo
 def test_alerts_sql_status_filters():
     assert "status <> 'resolved'" in q.alerts_sql("active", False) and "$2" not in q.alerts_sql("active", False)
-    assert "status = 'resolved' AND updated_at > now()" in q.alerts_sql("resolved", False)
+    assert "status = 'resolved' AND updated_at > rwav_now($1)" in q.alerts_sql("resolved", False)
     assert "region = $4" in q.alerts_sql("all", True)
 
 

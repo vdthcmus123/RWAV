@@ -19,6 +19,7 @@ from collections import Counter
 
 from pydantic import ValidationError
 
+from rwav_common.clock import reset_request
 from rwav_common.kafka import create_consumer, create_producer, send_model, send_to_dlq, trace_id_of
 from rwav_common.logging import setup_logging
 from rwav_common.schemas import DeadLetter, Observation, utcnow
@@ -60,7 +61,7 @@ async def seed_from_db(qc: QualityControl) -> None:
 async def main_async() -> None:
     qc = QualityControl(load_stations())
     await seed_from_db(qc)
-    consumer = await create_consumer([Topic.RAW_WEATHER, Topic.RAW_AQI], group_id=GROUP,
+    consumer = await create_consumer([Topic.RAW_WEATHER, Topic.RAW_AQI, Topic.CONTROL], group_id=GROUP,
                                      auto_offset_reset=OFFSET_RESET)
     producer = await create_producer()
     counts: Counter = Counter()
@@ -72,6 +73,11 @@ async def main_async() -> None:
             batch = await consumer.getmany(timeout_ms=500, max_records=500)
             for records in batch.values():
                 for rec in records:
+                    if rec.topic == Topic.CONTROL:      # replayer bắt đầu lại -> quên trạng thái QC của nguồn
+                        src = reset_request(rec.value)
+                        if src:
+                            log.info("Xoá trạng thái QC nguồn %s (%d mục)", src, qc.reset_source(src))
+                        continue
                     counts["in"] += 1
                     try:
                         obs = Observation.model_validate_json(rec.value)

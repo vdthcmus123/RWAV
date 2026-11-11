@@ -192,6 +192,15 @@ class AlertEngine:
             self.stations[(alert.source, rule.hazard, sid)] = StationState(
                 active=True, level=idx, value=alert.peak_value, peak=alert.peak_value, last_signal=alert.updated_at)
 
+    def reset_source(self, source: str) -> int:
+        """Quên mọi trạng thái của một nguồn (trước khi phát lại từ đầu). Trả số mục đã xoá."""
+        n = 0
+        for d in (self.stations, self.groups, self.closed):
+            for k in [k for k in d if k[0] == source]:
+                del d[k]
+                n += 1
+        return n
+
     # ------------------------------------------------------------------ nội bộ
     def _update_station(self, rule: HazardRule, source: str, sid: str, v: float, t: datetime) -> None:
         st = self.stations.setdefault((source, rule.hazard, sid), StationState())

@@ -17,6 +17,8 @@ import logging
 from collections import Counter
 from datetime import UTC, datetime
 
+from services.api.monitor import record_latency
+
 log = logging.getLogger("api.live")
 
 CHANNEL = "rwav:live"
@@ -54,7 +56,10 @@ async def kafka_to_redis(redis, topics=("clean.observations", "anomalies", "aler
             try:
                 async for rec in consumer:
                     try:
-                        msg = compact(rec.topic, json.loads(rec.value))
+                        payload = json.loads(rec.value)
+                        if rec.topic == "clean.observations":
+                            record_latency(payload)
+                        msg = compact(rec.topic, payload)
                     except (ValueError, TypeError):
                         continue
                     await redis.publish(CHANNEL, json.dumps(msg, ensure_ascii=False))

@@ -1,0 +1,63 @@
+# Sự kiện lịch sử cho replayer (tuần 12). Thời gian là GIỜ VIỆT NAM; dữ liệu đọc từ data/history (ERA5 + CAMS).
+# warmup_hours: phát nhanh trước cửa sổ chính để detector có đà (D4, D6, D8) — không tính vào thời lượng phát.
+# focus: điểm nên xem (trang Phát lại vẽ biểu đồ các điểm này). Điểm chưa tải dữ liệu năm đó sẽ được bỏ qua.
+events:
+  yagi:
+    name: "Bão Yagi (bão số 3)"
+    period: "6–9/9/2024"
+    start: "2024-09-06T07:00"
+    end: "2024-09-09T07:00"
+    warmup_hours: 24
+    speed: 360
+    metric: wind_gusts_10m
+    focus: [VN-QNH-001, VN-QNH-102, VN-HP-001, VN-HP-101, VN-HN-001]
+    description: >-
+      Siêu bão mạnh nhất vào Biển Đông 30 năm, đổ bộ Quảng Ninh – Hải Phòng chiều 7/9/2024; gió giật mạnh ven biển
+      Đông Bắc Bộ, sau đó mưa lớn diện rộng gây lũ ở Bắc Bộ.
+    highlights:
+      - "Sáng 7/9: gió giật tăng nhanh ở Cô Tô, Hạ Long, Hải Phòng (ERA5 > 100 km/h)"
+      - "Áp suất giảm sâu khi tâm bão đi qua"
+      - "8–9/9: mưa lớn ở trung du, miền núi phía Bắc"
+  heat_2023:
+    name: "Nắng nóng kỷ lục Bắc Trung Bộ"
+    period: "4–8/5/2023"
+    start: "2023-05-04T07:00"
+    end: "2023-05-08T07:00"
+    warmup_hours: 24
+    speed: 360
+    metric: temperature_2m
+    focus: [VN-NA-001, VN-TH-001, VN-HT-001, VN-QT-001, VN-HN-001]
+    description: >-
+      Đợt nắng nóng đầu tháng 5/2023 với nhiệt độ cao kỷ lục ở Bắc Trung Bộ (Tương Dương, Nghệ An 44,1 °C ngày 7/5).
+    highlights:
+      - "Chiều 6–7/5: nhiệt độ vượt 39–40 °C nhiều nơi ở Thanh Hóa – Quảng Bình"
+      - "Bất thường kéo dài (D8) khi nóng hơn khí hậu nền nhiều giờ liền"
+  cold_2016:
+    name: "Rét hại lịch sử miền Bắc"
+    period: "22–26/1/2016"
+    start: "2016-01-22T07:00"
+    end: "2016-01-26T07:00"
+    warmup_hours: 24
+    speed: 360
+    metric: temperature_2m
+    focus: [VN-LC-101, VN-LC-102, VN-CB-001, VN-LS-001, VN-HN-001]
+    description: >-
+      Đợt không khí lạnh tăng cường mạnh cuối tháng 1/2016: băng tuyết ở Sa Pa, Mẫu Sơn; Hà Nội có ngày lạnh
+      nhất nhiều thập kỷ.
+    highlights:
+      - "24–25/1: nhiệt độ vùng núi xuống dưới 0 °C"
+      - "Cảnh báo rét hại theo nhiệt độ trung bình 24 giờ"
+  pm_2024:
+    name: "Ô nhiễm bụi mịn Hà Nội"
+    period: "22–26/12/2024"
+    start: "2024-12-22T07:00"
+    end: "2024-12-26T07:00"
+    warmup_hours: 24
+    speed: 360
+    metric: pm2_5
+    focus: [VN-HN-001, VN-BN-001, VN-HY-001, VN-NB-001, VN-HP-001]
+    description: >-
+      Giai đoạn PM2.5 cao kéo dài ở Đồng bằng Bắc Bộ trước Giáng sinh 2024 (theo mô hình CAMS): lặng gió, nghịch nhiệt.
+    highlights:
+      - "PM2.5 vượt 100 µg/m³ về đêm, VN_AQI mức kém – xấu"
+      - "Cảnh báo chất lượng không khí theo VN_AQI"

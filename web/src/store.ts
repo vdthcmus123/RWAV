@@ -1,7 +1,7 @@
 import { create } from "zustand";
-import type { MetricKey } from "./lib/metrics";
+import { setClockOffset, type MetricKey } from "./lib/metrics";
 import { applyObservation, mergeSnapshot, type LatestMap } from "./lib/state";
-import type { AlertItem, AnomalyItem, LatestItem, LiveMessage, Source } from "./lib/types";
+import type { AlertItem, AnomalyItem, LatestItem, LiveMessage, ReplayState, Source } from "./lib/types";
 
 export type WsStatus = "connecting" | "open" | "closed";
 export type MapMode = "province" | "station";
@@ -35,6 +35,9 @@ interface State {
   openExplain: (a: AnomalyItem) => void;
   closeExplain: () => void;
   sidebarCollapsed: boolean;
+  /** trạng thái replayer (tuần 12) — đồng hồ của sự kiện đang phát */
+  replay: ReplayState | null;
+  setReplay: (r: ReplayState | null, clock?: string | null) => void;
   setSource: (s: Source) => void;
   setMetric: (m: MetricKey) => void;
   setMapMode: (m: MapMode) => void;
@@ -46,6 +49,11 @@ interface State {
 }
 
 const RECENT_MAX = 30;
+
+/** Nguồn phát lại: "bây giờ" = giờ cuối cùng đã phát của sự kiện. */
+function syncClock(source: Source, clock: string | null) {
+  setClockOffset(source === "replay" && clock ? new Date(clock).getTime() - Date.now() : 0);
+}
 
 export const useStore = create<State>((set) => ({
   source: "open_meteo",
@@ -66,7 +74,17 @@ export const useStore = create<State>((set) => ({
   openExplain: (explain) => set({ explain }),
   closeExplain: () => set({ explain: null }),
   sidebarCollapsed: false,
-  setSource: (source) => set({ source, latest: {}, messages: 0, recent: [], liveAnomalies: [], toasts: [] }),
+  replay: null,
+  setReplay: (replay, clock) =>
+    set((s) => {
+      syncClock(s.source, replay?.clock ?? clock ?? null);
+      return { replay: replay ? { ...replay, clock: replay.clock ?? clock ?? null } : null };
+    }),
+  setSource: (source) =>
+    set((s) => {
+      syncClock(source, s.replay?.clock ?? null);
+      return { source, latest: {}, messages: 0, recent: [], liveAnomalies: [], toasts: [] };
+    }),
   setMetric: (metric) => set({ metric }),
   setMapMode: (mapMode) => set({ mapMode }),
   setProvince: (province) => set({ province }),
@@ -94,6 +112,11 @@ export const useStore = create<State>((set) => ({
         if (a.source && a.source !== s.source) return {};
         if (s.liveAnomalies.some((x) => x.anomaly_id === a.anomaly_id)) return {};
         return { liveAnomalies: [a, ...s.liveAnomalies].slice(0, 200), lastMessageAt: Date.now() };
+      }
+      if (msg.type === "replay") {
+        const r = msg.data as unknown as ReplayState;
+        syncClock(s.source, r.clock ?? null);
+        return { replay: r, alertTick: r.status === "loading" ? s.alertTick + 1 : s.alertTick };
       }
       if (msg.type !== "observation") return { lastMessageAt: Date.now() };
       if (msg.data.source && msg.data.source !== s.source) return {};

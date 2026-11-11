@@ -1,7 +1,22 @@
 import type { FeatureCollection, MultiLineString, MultiPolygon } from "geojson";
 import type {
-  AlertDetail, AlertItem, DetectorEvalResponse, HazardRules, Insight, AnomalyHeatmap, AnomalyList, AnomalySummary, ForecastResponse, HealthResponse, LatestResponse, NationalResponse, SeriesResponse, Station, SummaryResponse,
+  AlertDetail, AlertItem, DetectorEvalResponse, HazardRules, Insight, PipelineResponse, ReplayResponse, AnomalyHeatmap, AnomalyList, AnomalySummary, ForecastResponse, HealthResponse, LatestResponse, NationalResponse, SeriesResponse, Station, SummaryResponse,
 } from "./types";
+
+async function postJSON<T>(url: string, body: unknown): Promise<T> {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) {
+    let detail = "";
+    try {
+      const d = (await r.json()) as { detail?: unknown };
+      detail = typeof d.detail === "string" ? d.detail : JSON.stringify(d.detail ?? "");
+    } catch {
+      /* body không phải JSON */
+    }
+    throw new Error(detail || `${r.status} ${r.statusText}`);
+  }
+  return (await r.json()) as T;
+}
 
 async function getJSON<T>(url: string): Promise<T> {
   const r = await fetch(url, { headers: { Accept: "application/json" } });
@@ -51,6 +66,13 @@ export const api = {
   anomalySummary: (source: string, hours = 24) => getJSON<AnomalySummary>(`/api/anomalies/summary?source=${source}&hours=${hours}`),
   detectorEval: () => getJSON<DetectorEvalResponse>("/api/eval/detectors"),
   health: () => getJSON<HealthResponse>("/api/health"),
+  pipeline: () => getJSON<PipelineResponse>("/api/system/pipeline"),
+  replay: () => getJSON<ReplayResponse>("/api/replay"),
+  replayStart: (event: string, speed: number) => postJSON<{ queued: boolean }>("/api/replay/start", { event, speed }),
+  replayControl: (action: "pause" | "resume" | "stop" | "speed", speed?: number) =>
+    postJSON<{ queued: boolean }>("/api/replay/control", { action, speed }),
+  simInject: (body: { station_id: string; metric: string; anomaly_type: string; magnitude?: number | null; minutes?: number | null }) =>
+    postJSON<{ queued: boolean }>("/api/simulator/inject", body),
   geo: () => getJSON<VnGeo>("/geo/vn34.json"),
 };
 

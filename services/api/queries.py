@@ -40,18 +40,18 @@ SQL_LATEST = f"""
 WITH w AS (
     SELECT DISTINCT ON (station_id) station_id, event_time, qc_flag, {", ".join(WEATHER_COLS)}
     FROM observations
-    WHERE source = $1 AND event_time > now() - make_interval(hours => $2) AND temperature_2m IS NOT NULL
+    WHERE source = $1 AND event_time > rwav_now($1) - make_interval(hours => $2) AND temperature_2m IS NOT NULL
     ORDER BY station_id, event_time DESC
 ), a AS (
     SELECT DISTINCT ON (station_id) station_id, event_time AS aq_time, {", ".join(AQ_COLS)}
     FROM observations
-    WHERE source = $1 AND event_time > now() - make_interval(hours => $2)
+    WHERE source = $1 AND event_time > rwav_now($1) - make_interval(hours => $2)
       AND (pm2_5 IS NOT NULL OR pm10 IS NOT NULL)
     ORDER BY station_id, event_time DESC
 ), p AS (
     SELECT station_id, sum(precipitation) AS precip_1h
     FROM observations
-    WHERE source = $1 AND event_time > now() - interval '1 hour'
+    WHERE source = $1 AND event_time > rwav_now($1) - interval '1 hour'
     GROUP BY station_id
 )
 SELECT s.station_id, w.event_time, w.qc_flag, a.aq_time, p.precip_1h,
@@ -66,8 +66,14 @@ WHERE s.active AND (w.station_id IS NOT NULL OR a.station_id IS NOT NULL)
 SQL_SUMMARY = """
 SELECT source, count(*) AS n, count(DISTINCT station_id) AS stations, max(event_time) AS latest,
        count(*) FILTER (WHERE qc_flag = 'suspect') AS suspect
-FROM observations WHERE event_time > now() - interval '1 hour'
-GROUP BY source ORDER BY source
+FROM observations WHERE source <> 'replay' AND event_time > now() - interval '1 hour'
+GROUP BY source
+UNION ALL
+SELECT source, count(*), count(DISTINCT station_id), max(event_time),
+       count(*) FILTER (WHERE qc_flag = 'suspect')
+FROM observations WHERE source = 'replay' AND event_time > rwav_now('replay') - interval '1 hour'
+GROUP BY source
+ORDER BY source
 """
 
 
@@ -160,7 +166,7 @@ SELECT bucket AS t,
        avg(pm25_avg) AS pm25_mean, max(pm25_avg) AS pm25_max,
        avg(aqi_max)  AS aqi_mean,  max(aqi_max)  AS aqi_max
 FROM obs_hourly
-WHERE source = $1 AND bucket >= now() - make_interval(hours => $2)
+WHERE source = $1 AND bucket >= rwav_now($1) - make_interval(hours => $2)
 GROUP BY bucket
 ORDER BY bucket
 """
@@ -181,7 +187,7 @@ ANOMALY_TYPES = ("spike", "drift", "level_shift", "persistent", "stuck", "unknow
 
 def anomalies_sql(station: bool, metric: bool, atype: bool) -> str:
     """Danh sách bất thường mới nhất. Tham số: $1 source, $2 hours, $3 limit, rồi tuỳ chọn station/metric/type."""
-    where = ["source = $1", "event_time > now() - make_interval(hours => $2)"]
+    where = ["source = $1", "event_time > rwav_now($1) - make_interval(hours => $2)"]
     i = 4
     for flag, col in ((station, "station_id"), (metric, "metric"), (atype, "anomaly_type")):
         if flag:
@@ -198,14 +204,14 @@ SQL_ANOMALY_HEATMAP = """
 SELECT station_id, time_bucket(INTERVAL '1 hour', event_time) AS t,
        count(*) AS n, max(abs(deviation)) AS max_dev, max(score) AS max_score
 FROM anomaly_events
-WHERE source = $1 AND event_time > now() - make_interval(hours => $2)
+WHERE source = $1 AND event_time > rwav_now($1) - make_interval(hours => $2)
 GROUP BY 1, 2 ORDER BY 2
 """
 
 SQL_ANOMALY_SUMMARY = """
 SELECT metric, anomaly_type, count(*) AS n, count(DISTINCT station_id) AS stations, max(score) AS max_score
 FROM anomaly_events
-WHERE source = $1 AND event_time > now() - make_interval(hours => $2)
+WHERE source = $1 AND event_time > rwav_now($1) - make_interval(hours => $2)
 GROUP BY 1, 2 ORDER BY n DESC
 """
 
@@ -233,9 +239,9 @@ def alerts_sql(status: str, region: bool) -> str:
     if status == "active":
         where.append("status <> 'resolved'")
     elif status == "resolved":
-        where.append("status = 'resolved' AND updated_at > now() - make_interval(hours => $2)")
+        where.append("status = 'resolved' AND updated_at > rwav_now($1) - make_interval(hours => $2)")
     else:
-        where.append("(status <> 'resolved' OR updated_at > now() - make_interval(hours => $2))")
+        where.append("(status <> 'resolved' OR updated_at > rwav_now($1) - make_interval(hours => $2))")
     if region:
         where.append("region = $4")
     return f"""SELECT * FROM alerts WHERE {" AND ".join(where)}

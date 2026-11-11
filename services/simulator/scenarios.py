@@ -102,6 +102,24 @@ class Injector:
             values[a.metric] = round(v, 2)
             a.applied += 1
 
+    def add(self, sid: str, metric: str, typ: str, now: datetime, magnitude: float | None = None,
+            minutes: float | None = None) -> Injection:
+        """Bơm theo yêu cầu (trang Phát lại & Giả lập, lệnh control sim.inject). Độ lớn/thời lượng mặc định
+        như bơm ngẫu nhiên."""
+        if metric not in METRICS or typ not in TYPES:
+            raise ValueError(f"không hỗ trợ {metric}/{typ}")
+        default = {"spike": (0, 6), "level_shift": (60, 4), "drift": (120, 5), "stuck": (420, 0),
+                   "persistent": (420, 2.5)}[typ]
+        dur = default[0] if minutes is None else float(minutes)
+        mag = default[1] if magnitude is None else float(magnitude)
+        if METRICS[metric] == "high":
+            mag = abs(mag)
+        self.active = [a for a in self.active if not (a.station_id == sid and a.metric == metric)]
+        inj = Injection(sid, metric, typ, now, now + timedelta(minutes=dur), round(0.0 if typ == "stuck" else mag, 2))
+        self.active.append(inj)
+        self.created.append(inj)
+        return inj
+
     def take_created(self) -> list[Injection]:
         out, self.created = self.created, []
         return out

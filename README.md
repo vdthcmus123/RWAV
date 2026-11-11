@@ -18,7 +18,8 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 | **Tuần 9:** D4 EWMA/CUSUM, D6 Half-Space Trees (online), D7 Isolation Forest · ensemble có trọng số (`config/detectors.yaml`) · bơm nhãn (offline + simulator) · bảng so sánh detector, notebook 05 | ✅ code xong |
 | **Tuần 10:** bộ 9 tool truy vấn DB cho LLM · kết nối Gemini · `insight-worker` sinh Insight Card cho cảnh báo · hậu kiểm số liệu · thẻ dự phòng không cần AI · thẻ trên trang Cảnh báo | ✅ code xong |
 | **Tuần 11:** bản tin sáng 6:00 · AI Analyst chat (SSE, từng chữ) · nút "Vì sao bất thường?" · bộ 43 câu hỏi đánh giá AI | ✅ code xong |
-| Tuần 12: replayer · màn hình Replay & Giả lập · System Health | ⏭ tiếp theo |
+| **Tuần 12:** `replayer` phát lại 4 sự kiện lịch sử (bão Yagi, nắng nóng 2023, rét hại 2016, bụi mịn 2024) qua toàn bộ pipeline · đồng hồ theo nguồn · bơm bất thường theo lệnh · System Health (thông lượng, lag, độ trễ) · Prometheus + Grafana | ✅ code xong |
+| Tuần 13: load test, tối ưu truy vấn · đánh bóng UI · integration/e2e test | ⏭ tiếp theo |
 
 ## Yêu cầu
 
@@ -479,6 +480,63 @@ python scripts/evaluate_ai.py --only x01,b01 -v   # xem chi tiết vài câu
 | `GET /api/insights/bulletin/latest?source=` | bản tin mới nhất |
 | `POST /api/insights/bulletin?source=` | yêu cầu tạo bản tin ngay (lệnh `bulletin.generate` vào topic `control`) |
 
+## Tuần 12: phát lại sự kiện lịch sử, System Health, Prometheus/Grafana
+
+```
+trang Phát lại ─POST /api/replay/start─► control ─► replayer ─ đọc data/history (ERA5 + CAMS) theo giờ
+                                                     │  source = "replay", GIỮ NGUYÊN ngày giờ lịch sử
+                                                     ├─► raw.weather / raw.aqi ─► qc ─► anomaly ─► alert ─► insight (như thật)
+                                                     └─► source_clock: "bây giờ" của nguồn replay = giờ vừa phát
+```
+
+**Vì sao giữ nguyên ngày giờ?** Dữ liệu bão Yagi mang ngày 7/9/2024 nên detector so với khí hậu nền **tháng 9** (đúng
+mùa), cảnh báo và Insight Card ghi đúng ngày. Để các truy vấn "24 giờ qua" vẫn đúng, mọi truy vấn theo thời gian dùng
+`rwav_now(source)` (bảng `source_clock`, `db/migrations/080_replay.sql`): nguồn replay lấy giờ replayer vừa phát, nguồn
+khác là `now()`. Dừng phát thì đồng hồ đứng yên — dữ liệu, cảnh báo, AI vẫn xem/hỏi lại được. Phát sự kiện mới: replayer
+xoá dữ liệu replay cũ và gửi `control {"type": "source.reset"}` để qc/anomaly/alert quên trạng thái cũ.
+
+| Sự kiện | Thời gian | Điểm dữ liệu cần |
+|---|---|---|
+| Bão Yagi (bão số 3) | 6–9/9/2024 | ERA5 2024 (đã đủ 66 điểm) |
+| Nắng nóng kỷ lục Bắc Trung Bộ | 4–8/5/2023 | ERA5 2023 |
+| Rét hại lịch sử miền Bắc | 22–26/1/2016 | ERA5 2016 |
+| Ô nhiễm bụi mịn Hà Nội | 22–26/12/2024 | ERA5 + CAMS 2024 |
+
+Sự kiện thêm/sửa trong `config/replay_events.yaml` (giờ VN). Điểm chưa tải năm đó được bỏ qua — thẻ sự kiện hiện "x/66
+điểm". Mỗi sự kiện phát thêm 24 giờ "khởi động" rất nhanh trước cửa sổ chính để detector có đà. Tốc độ ×60 … ×3600
+(×360: 1 giờ dữ liệu = 10 giây, sự kiện 72 giờ ≈ 12 phút), đổi được khi đang phát; tạm dừng/tiếp tục/dừng.
+
+```powershell
+docker compose up -d --build              # thêm service replayer; api, qc, anomaly, alert nhận lệnh reset
+```
+Web → **Replay & Giả lập** → chọn **Bão Yagi** → **Phát**. Góc trên hiện "Bão Yagi · 07/09/2024 …" khi xem nguồn
+**Phát lại**; nút *Xem trên bản đồ / Cảnh báo / Bất thường / Hỏi AI* chuyển các trang sang nguồn đó. Không dùng API:
+`docker compose exec replayer python -m services.replayer --event yagi --speed 720` (dừng replayer chính trước).
+
+**Bơm bất thường theo lệnh** (simulator phải chạy: `docker compose --profile sim up -d simulator`): khối *Simulator* chọn
+điểm, biến, loại (đột biến, dịch mức, trôi, kẹt số, kéo dài) → `POST /api/simulator/inject` → nhãn vào `injected_anomalies`.
+
+**System Health** (menu *Hệ thống*), không cần sửa từng service — API (tiến trình `API_BRIDGE=1`) lấy mẫu Kafka mỗi 10 giây:
+thông lượng theo topic (độ tăng end offset), consumer lag và số thành viên từng consumer group (= service đang chạy),
+độ trễ ingest → API p50/p95 (đo trên `clean.observations`), tỉ lệ DLQ, cảnh báo mở, bất thường 1 giờ, lượt gọi/token AI.
+
+**Prometheus + Grafana** (tuỳ chọn, ~300 MB RAM):
+```powershell
+docker compose --profile monitoring up -d   # Prometheus :9090 (scrape api:8000/metrics) · Grafana :3000 (admin/admin)
+```
+Dashboard "RWAV — Pipeline" có sẵn (thông lượng, lag, độ trễ, cảnh báo, DLQ, AI). Metric: `rwav_messages_in_total`,
+`rwav_topic_rate`, `rwav_consumer_lag`, `rwav_consumer_members`, `rwav_e2e_latency_seconds`, `rwav_dlq_ratio`,
+`rwav_alerts_open`, `rwav_anomalies_1h`, `rwav_insights_24h`, `rwav_llm_calls_total`, `rwav_llm_tokens_total`.
+
+| Endpoint | Mô tả |
+|---|---|
+| `GET /api/replay` | sự kiện (kèm số điểm có dữ liệu), trạng thái replayer, đồng hồ replay |
+| `POST /api/replay/start` | `{"event": "yagi", "speed": 360}` |
+| `POST /api/replay/control` | `{"action": "pause" \| "resume" \| "stop" \| "speed", "speed"?}` |
+| `POST /api/simulator/inject` | `{"station_id", "metric", "anomaly_type", "magnitude"?, "minutes"?}` |
+| `GET /api/system/pipeline` | số liệu cho trang Hệ thống |
+| `GET /metrics` (= `/api/system/metrics`) | Prometheus |
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |
@@ -520,9 +578,11 @@ RWAV/
 │   ├── anomaly_processor/       # D1–D4, D6–D8 + ensemble -> topic anomalies (tuần 7, 9); evaluation.py: bơm nhãn, chỉ số
 │   ├── ai/                      # tuần 10–11: tool cho LLM, Gemini (thường + SSE), hậu kiểm, Insight Card, chat, bản tin, chấm điểm
 │   ├── insight_worker/          # tuần 10: alerts -> Insight Card -> bảng insights + WebSocket
-│   ├── api/                     # FastAPI: REST + WebSocket (cầu Kafka -> Redis)
+│   ├── replayer/                # tuần 12: phát lại sự kiện lịch sử (ERA5 + CAMS) theo lệnh control
+│   ├── api/                     # FastAPI: REST + WebSocket (cầu Kafka -> Redis), monitor.py: System Health + /metrics
 │   └── simulator/               # dữ liệu giả lập theo climatology; scenarios.py bơm bất thường có nhãn (tuần 9)
 ├── web/                         # React + MapLibre (npm run dev -> http://localhost:5173)
+├── monitoring/                  # tuần 12: prometheus.yml, Grafana provisioning + dashboard
 ├── docker/python-service.Dockerfile
 ├── scripts/
 │   ├── kafka/create_topics.sh

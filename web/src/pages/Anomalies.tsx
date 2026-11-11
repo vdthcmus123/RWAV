@@ -10,7 +10,7 @@ import {
 import { api } from "../lib/api";
 import { axisBase, fmtFull, INK, legendBase, timeAxisLabel, tooltipBase } from "../lib/chart";
 import { useStationIndex, useStations } from "../lib/hooks";
-import { fmtNumber, fmtTime } from "../lib/metrics";
+import { fmtNumber, fmtTime, nowMs } from "../lib/metrics";
 import { REGION_NAME, REGION_ORDER } from "../lib/regions";
 import { navigate, useRoute } from "../lib/router";
 import type { AnomalyItem, AnomalyType } from "../lib/types";
@@ -56,7 +56,7 @@ function Explorer() {
   const all = useMemo(() => {
     const items = list.data?.items ?? [];
     const seen = new Set(items.map((a) => a.anomaly_id));
-    const since = Date.now() - Number(hours) * 3600_000;
+    const since = nowMs() - Number(hours) * 3600_000;
     return [...live.filter((a) => !seen.has(a.anomaly_id) && new Date(a.event_time).getTime() >= since), ...items];
   }, [list.data, live, hours]);
 
@@ -135,7 +135,7 @@ function Heatmap({ items, hours, stations, onPick }: { items: AnomalyItem[]; hou
   onPick: (id: string) => void }) {
   const option = useMemo<EChartsOption>(() => {
     const H = 3600_000;
-    const end = Math.ceil(Date.now() / H) * H;
+    const end = Math.ceil(nowMs() / H) * H;
     const start = end - hours * H;
     const ids = [...new Set(items.map((a) => a.station_id))];
     const order = stations.filter((s) => ids.includes(s.station_id)).sort((a, b) => b.lat - a.lat);

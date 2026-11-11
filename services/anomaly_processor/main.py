@@ -26,6 +26,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from rwav_common.clock import reset_request
 from rwav_common.kafka import create_consumer, create_producer, send_model, trace_id_of
 from rwav_common.logging import setup_logging
 from rwav_common.schemas import Observation
@@ -135,7 +136,8 @@ async def main_async() -> None:
         log.warning("Chưa có mô hình D7 (%s) -> tạm dùng mode rules. Tạo bằng: "
                     "python scripts/evaluate_detectors.py", model_path)
     refresher = asyncio.create_task(refresh_loop(engine, base, watcher))
-    consumer = await create_consumer([Topic.CLEAN_OBSERVATIONS], group_id=GROUP, auto_offset_reset=OFFSET_RESET)
+    consumer = await create_consumer([Topic.CLEAN_OBSERVATIONS, Topic.CONTROL], group_id=GROUP,
+                                     auto_offset_reset=OFFSET_RESET)
     producer = await create_producer()
     counts: Counter = Counter()
     kinds: Counter = Counter()
@@ -150,6 +152,11 @@ async def main_async() -> None:
             batch = await consumer.getmany(timeout_ms=500, max_records=500)
             for records in batch.values():
                 for rec in records:
+                    if rec.topic == Topic.CONTROL:      # replayer bắt đầu lại -> quên trạng thái detector của nguồn
+                        src = reset_request(rec.value)
+                        if src:
+                            log.info("Xoá trạng thái detector nguồn %s (%d mục)", src, engine.reset_source(src))
+                        continue
                     counts["in"] += 1
                     try:
                         obs = Observation.model_validate_json(rec.value)

@@ -62,19 +62,54 @@ async def load_climatology() -> ClimLookup:
         return ClimLookup()
 
 
+async def listen_control(injector: Injector) -> None:
+    """Lệnh {"type": "sim.inject", "station_id", "metric", "anomaly_type", "magnitude"?, "minutes"?} từ API."""
+    import json
+
+    from rwav_common.kafka import create_consumer
+
+    consumer = await create_consumer([Topic.CONTROL], group_id="simulator", auto_offset_reset="latest")
+    try:
+        while True:
+            batch = await consumer.getmany(timeout_ms=1000, max_records=50)
+            for records in batch.values():
+                for rec in records:
+                    try:
+                        msg = json.loads(rec.value)
+                        if msg.get("type") != "sim.inject":
+                            continue
+                        inj = injector.add(msg["station_id"], msg["metric"], msg["anomaly_type"], utcnow(),
+                                           msg.get("magnitude"), msg.get("minutes"))
+                        log.info("Bơm theo lệnh: %s %s %s %+.1fσ tới %s", inj.anomaly_type, inj.station_id,
+                                 inj.metric, inj.magnitude, inj.end.strftime("%H:%M"))
+                    except (ValueError, KeyError, TypeError) as e:
+                        log.warning("Lệnh sim.inject không hợp lệ: %s", e)
+            if batch:
+                await consumer.commit()
+    except asyncio.CancelledError:
+        raise
+    finally:
+        await consumer.stop()
+
+
 async def main_async(args) -> None:
     stations = load_stations()
-    injector = (Injector([s.station_id for s in stations], INJECT_PER_HOUR, INTERVAL_S, seed=args.seed)
-                if INJECT_PER_HOUR > 0 else None)
+    # luôn có injector: bơm ngẫu nhiên khi SIM_INJECT_PER_HOUR > 0, và bơm theo lệnh sim.inject (tuần 12)
+    injector = Injector([s.station_id for s in stations], INJECT_PER_HOUR, INTERVAL_S, seed=args.seed)
     sim = Simulator(stations, await load_climatology(), interval_s=INTERVAL_S, seed=args.seed, injector=injector)
     producer = None if args.dry_run else await create_producer()
     conn = None
-    if injector is not None and not args.dry_run:
+    listener = None
+    if not args.dry_run:
         import asyncpg
 
-        conn = await asyncpg.connect(get_settings().database_url, timeout=15)
-        log.info("Bơm bất thường có nhãn: ~%.1f nhãn/giờ -> injected_anomalies (scenario=%s)", INJECT_PER_HOUR,
-                 SCENARIO)
+        try:
+            conn = await asyncpg.connect(get_settings().database_url, timeout=15)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Không kết nối DB, nhãn bơm sẽ không được lưu: %s", e)
+        log.info("Bơm bất thường có nhãn: ~%.1f nhãn/giờ ngẫu nhiên + theo lệnh sim.inject -> injected_anomalies "
+                 "(scenario=%s)", INJECT_PER_HOUR, SCENARIO)
+        listener = asyncio.create_task(listen_control(injector))
     n = 0
     next_t = time.time()
     try:
@@ -90,22 +125,23 @@ async def main_async(args) -> None:
                 for o in aq:
                     await send_model(producer, Topic.RAW_AQI, o, key=o.station_id)
                 await producer.flush()
-            if injector is not None:
-                labels = injector.take_created()
-                for a in labels:
-                    log.info("Bơm %s %s %s %+.1fσ tới %s", a.anomaly_type, a.station_id, a.metric, a.magnitude,
-                             a.end.strftime("%H:%M"))
-                if labels and conn is not None:
-                    try:
-                        await save_labels(conn, labels)
-                    except Exception as e:  # noqa: BLE001
-                        log.warning("Không ghi được nhãn: %s", e)
+            labels = injector.take_created()
+            for a in labels:
+                log.info("Bơm %s %s %s %+.1fσ tới %s", a.anomaly_type, a.station_id, a.metric, a.magnitude,
+                         a.end.strftime("%H:%M"))
+            if labels and conn is not None:
+                try:
+                    await save_labels(conn, labels)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("Không ghi được nhãn: %s", e)
             n += 1
             if n % max(1, int(60 / INTERVAL_S)) == 0 or args.dry_run:
                 log.info("Bước %d: %d trạm × 2 topic", n, len(weather))
             next_t += INTERVAL_S
             await asyncio.sleep(max(0.0, next_t - time.time()))
     finally:
+        if listener:
+            listener.cancel()
         if producer:
             await producer.stop()
         if conn is not None:

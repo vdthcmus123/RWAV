@@ -285,6 +285,13 @@ class AnomalyEngine:
                   or (z is not None and abs(z) >= e.z_strong and RULES[metric].sides == "both"))
         return ensemble_decide(flags, strong, e)
 
+    def reset_source(self, source: str) -> int:
+        """Quên trạng thái detector của một nguồn (replay bắt đầu lại từ đầu)."""
+        from rwav_common.clock import drop_source_keys
+
+        return sum(drop_source_keys(d, source) for d in (self.state, self.hst, self.features.hist,
+                                                          self.features.latest))
+
     def process(self, obs: Observation) -> list[AnomalyEvent]:
         out: list[AnomalyEvent] = []
         bad_metrics = {r.split(":", 1)[1] for r in obs.qc_reasons if ":" in r}

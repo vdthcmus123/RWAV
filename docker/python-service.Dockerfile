@@ -1,4 +1,4 @@
-# Image dùng chung cho các service Python của RWAV (ingestor, qc-processor, db-sink, simulator, api)
+# Image dùng chung cho các service Python của RWAV (ingestor, qc-processor, db-sink, simulator, replayer, api...)
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -16,7 +16,7 @@ WORKDIR /app
 COPY libs/common/pyproject.toml libs/common/pyproject.toml
 COPY libs/common/rwav_common libs/common/rwav_common
 RUN pip install "./libs/common[db]" "httpx>=0.27" "numpy>=1.26" \
-    "fastapi>=0.115,<1" "uvicorn[standard]>=0.30" "redis>=5.0.1" "pyyaml>=6"
+    "fastapi>=0.115,<1" "uvicorn[standard]>=0.30" "redis>=5.0.1" "pyyaml>=6" "pyarrow>=15"
 
 COPY config config
 COPY services services

@@ -50,8 +50,12 @@ TYPE_NAME = {"spike": "đột biến", "level_shift": "đổi mức", "drift": "
              "stuck": "kẹt số"}
 
 
-def now_vn() -> str:
-    return (datetime.now(UTC) + VN).strftime("%H:%M ngày %d/%m/%Y")
+def now_vn(t: datetime | None = None) -> str:
+    return ((t or datetime.now(UTC)) + VN).strftime("%H:%M ngày %d/%m/%Y")
+
+
+SOURCE_NOTE = {"replay": "replay — dữ liệu PHÁT LẠI một sự kiện lịch sử; 'bây giờ' là thời điểm đang phát tới",
+               "simulator": "simulator — dữ liệu giả lập để thử hệ thống"}
 
 
 def build_contents(history: list[dict], question: str, max_turns: int = 8) -> list[dict]:
@@ -83,7 +87,8 @@ def _vn(x: Any) -> str:
 
 async def chat_events(llm: LLM, reg: ToolRegistry, history: list[dict], question: str,
                       max_rounds: int = 4) -> AsyncIterator[dict]:
-    system = SYSTEM_CHAT.format(now=now_vn(), source=reg.default_source)
+    clock = await reg.clock() if hasattr(reg, "clock") else None
+    system = SYSTEM_CHAT.format(now=now_vn(clock), source=SOURCE_NOTE.get(reg.default_source, reg.default_source))
     contents = build_contents(history, question)
     reg.log.clear()
     final: dict = {}

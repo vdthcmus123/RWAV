@@ -120,7 +120,7 @@ export interface HealthResponse {
 }
 
 export interface LiveMessage {
-  type: "observation" | "system" | "anomaly" | "alert" | "insight";
+  type: "observation" | "system" | "anomaly" | "alert" | "insight" | "replay";
   ts: string;
   data: {
     station_id?: string;
@@ -309,4 +309,83 @@ export interface HazardRuleCfg {
 export interface HazardRules {
   cooldown_minutes: number;
   hazards: Record<string, HazardRuleCfg>;
+}
+
+// ---- Phát lại & giám sát (tuần 12)
+export interface ReplayEvent {
+  id: string;
+  name: string;
+  period: string;
+  start: string;
+  end: string;
+  hours: number;
+  warmup_hours: number;
+  speed: number;
+  metric: string;
+  focus: string[];
+  description: string;
+  highlights: string[];
+  stations_available: number | null;
+  stations_total: number | null;
+  focus_available: string[];
+}
+
+export type ReplayStatus = "idle" | "loading" | "warmup" | "playing" | "paused" | "finished" | "stopped" | "error";
+
+export interface ReplayState {
+  status: ReplayStatus;
+  event?: string;
+  name?: string;
+  period?: string;
+  start?: string;
+  end?: string;
+  hours_total?: number;
+  hours_done?: number;
+  warmup_hours?: number;
+  stations?: number;
+  focus?: string[];
+  metric?: string;
+  clock?: string | null;
+  progress?: number;
+  sent?: number;
+  speed?: number;
+  message?: string;
+  started_at?: string;
+  updated_at?: string;
+}
+
+export interface ReplayResponse {
+  online: boolean;
+  events: ReplayEvent[];
+  state: ReplayState;
+  clock: string | null;
+}
+
+export interface PipelineGroup {
+  group: string;
+  state: string | null;
+  members: number | null;
+  lag: Record<string, number>;
+  lag_total: number;
+}
+
+export interface LatencyStats {
+  n: number;
+  p50: number | null;
+  p95: number | null;
+  max: number | null;
+}
+
+export interface PipelineResponse {
+  available: boolean;
+  generated_at?: string;
+  interval_s?: number;
+  topics?: { topic: string; rate: number | null; total: number }[];
+  groups?: PipelineGroup[];
+  latency?: LatencyStats & { by_source: Record<string, LatencyStats> };
+  dlq_ratio?: number | null;
+  history?: { t: string; rates: Record<string, number | null>; lag: Record<string, number>; p50: number | null; p95: number | null }[];
+  db: { alerts_open?: Record<string, number>; anomalies_1h?: Record<string, number>; insights_24h?: Record<string, number> };
+  ai: { llm_calls: number; llm_tokens: number; chats: number };
+  ws_clients: number;
 }

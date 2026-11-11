@@ -12,7 +12,7 @@ import { Forecast } from "./pages/Forecast";
 import { Anomalies } from "./pages/Anomalies";
 import { Alerts } from "./pages/Alerts";
 import { Analyst } from "./pages/Analyst";
-import { Replay } from "./pages/Placeholders";
+import { Replay } from "./pages/Replay";
 import { StationPage } from "./pages/StationPage";
 import { SystemPage } from "./pages/System";
 import { useStore } from "./store";

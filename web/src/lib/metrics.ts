@@ -140,7 +140,16 @@ export function fmtTime(iso: string | null | undefined): string {
   return iso ? timeFmt.format(new Date(iso)) : "–";
 }
 
-export function ago(iso: string | null | undefined, now = Date.now()): string {
+/** Lệch giữa "bây giờ" của nguồn đang xem và giờ máy: khác 0 khi xem dữ liệu phát lại (đồng hồ của sự kiện). */
+let clockOffset = 0;
+export function setClockOffset(ms: number) {
+  clockOffset = ms;
+}
+export function nowMs(): number {
+  return Date.now() + clockOffset;
+}
+
+export function ago(iso: string | null | undefined, now = nowMs()): string {
   if (!iso) return "–";
   const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
   if (s < 60) return `${s} giây trước`;
