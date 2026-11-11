@@ -39,6 +39,7 @@ export function SeriesChart({ stationId, source, hours, series, unit, decimals =
   const data = qs.map((q) => q.data?.points ?? []);
   const key = qs.map((q) => q.dataUpdatedAt).join(",");
 
+  const openExplain = useStore((s) => s.openExplain);   // gọi hook trước mọi lệnh return sớm
   const option = useMemo<EChartsOption | null>(() => {
     if (!data.some((d) => d.some((p) => p.v !== null))) return null;
     const t = (p: SeriesPoint) => new Date(p.t).getTime();
@@ -127,7 +128,6 @@ export function SeriesChart({ stationId, source, hours, series, unit, decimals =
   if (err) return <ErrorBox error={err} />;
   if (loading) return <Skeleton className="h-full" />;
   if (!option) return <Empty title="Chưa có số liệu trong khoảng thời gian này" hint="Thử nguồn khác hoặc khoảng thời gian dài hơn" />;
-  const openExplain = useStore((s) => s.openExplain);
   return (
     <div style={{ height }} className="h-full">
       <EChart option={option} onClick={(p) => {
