@@ -350,3 +350,20 @@ def test_ai_eval_grading():
     assert not r2.passed
     s = summarize([g, r, r2])
     assert s["n"] == 3 and s["pass_pct"] == 66.7 and s["by_cat"]
+
+
+def test_verify_derived_difference_and_percentile():
+    allowed = {25.5, 18.1, 23.9}
+    t = "TP.HCM 25,5 °C, Hà Nội 18,1 °C, chênh 7,4 °C."
+    assert not verify_texts([t], allowed).ok
+    assert verify_texts([t], allowed, derived=True).ok
+    assert not verify_texts(["TP.HCM 25,5 °C, chênh 9,9 °C."], allowed, derived=True).ok
+    assert verify_texts(["Trung vị (phân vị 50) là 23,9 °C."], allowed).ok
+
+
+def test_stream_agent_nudges_final_answer():
+    from services.ai.llm import FINAL_NUDGE, stream_agent
+    llm = MockLLM([{"call": "top_extremes", "args": {"metric": "temperature_2m"}}, "Hà Nội 39,6 °C."])
+    ev = collect(stream_agent(llm, "sys", [user("?")], fake_reg(), max_rounds=1))
+    assert ev[-1]["text"] == "Hà Nội 39,6 °C."
+    assert llm.seen[1]["tools"] == [] and llm.seen[1]["contents"][-1]["parts"][-1]["text"] == FINAL_NUDGE

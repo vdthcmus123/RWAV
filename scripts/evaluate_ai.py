@@ -33,10 +33,12 @@ async def run_question(q: dict, reg, llm, verbose: bool):
     from services.ai.chat import chat_events
     from services.ai.evaluation import get_path, grade
 
-    ref = None
+    ref, ref_err = None, None
     if q.get("ref"):
         r = q["ref"]
-        ref = get_path(await reg.call(r["tool"], dict(r.get("args") or {})), r.get("path"))
+        res = await reg.call(r["tool"], dict(r.get("args") or {}))
+        ref = get_path(res, r.get("path"))
+        ref_err = res.get("error") if isinstance(res, dict) else None
     text, verify, done, err = "", None, {}, None
     for attempt in range(2):
         text, verify, done, err = "", None, {}, None
@@ -56,6 +58,8 @@ async def run_question(q: dict, reg, llm, verbose: bool):
             continue
         break
     g = grade(q, text, done.get("tools", []), ref, verify)
+    tool_errors = [f"{e['tool']}: {e['result']['error']}" for e in reg.log
+                   if isinstance(e.get("result"), dict) and e["result"].get("error")]
     g.latency_ms = done.get("latency_ms") or round((time.perf_counter() - t0) * 1000)
     g.requests = done.get("requests", 0)
     g.tokens = (done.get("usage") or {}).get("total_tokens", 0)
@@ -72,6 +76,10 @@ async def run_question(q: dict, reg, llm, verbose: bool):
         why.append(f"số không khớp {g.unmatched}")
     if err:
         why.append(err)
+    if ref_err:
+        why.append(f"lỗi khi tính đáp án: {ref_err}")
+    if tool_errors:
+        why.append("lỗi tool: " + " | ".join(tool_errors)[:300])
     print(f" {mark} {q['id']:<4} {g.latency_ms/1000:5.1f}s {g.tokens:>6} tk  {q['q'][:60]}"
           + (f"   ← {'; '.join(why)}" if why else ""))
     if verbose:

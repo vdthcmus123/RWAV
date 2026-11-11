@@ -255,6 +255,10 @@ def model_text(text: str) -> dict:
     return {"role": "model", "parts": [{"text": text}]}
 
 
+FINAL_NUDGE = ("Đã hết lượt tra cứu. Hãy trả lời câu hỏi ngay bằng dữ liệu đã có ở trên; "
+               "phần nào thiếu dữ liệu thì nói rõ là chưa có.")
+
+
 async def stream_agent(llm: LLM, system: str, contents: list[dict], registry=None,
                        tool_names: list[str] | None = None, max_rounds: int = 4) -> AsyncIterator[dict]:
     """Như run_agent nhưng phát sự kiện: tool_call, tool_result, text (từng đoạn), cuối cùng final."""
@@ -288,6 +292,8 @@ async def stream_agent(llm: LLM, system: str, contents: list[dict], registry=Non
             calls_done.append({"tool": call["name"], "args": call["args"]})
             yield {"type": "tool_result", "id": cid, "name": call["name"], "args": call["args"], "result": result}
             parts.append({"functionResponse": {"name": call["name"], "response": {"result": result}}})
+        if rnd + 1 >= max_rounds:          # vòng sau không còn tool -> yêu cầu trả lời bằng dữ liệu đã có
+            parts.append({"text": FINAL_NUDGE})
         contents.append({"role": "user", "parts": parts})
     yield {"type": "final", "text": text_all, "usage": usage, "requests": requests,
            "latency_ms": int((time.monotonic() - t0) * 1000), "tool_calls": calls_done, "contents": contents}

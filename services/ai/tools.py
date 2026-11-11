@@ -189,7 +189,9 @@ class ToolRegistry:
                  "một tỉnh hoặc một vùng (mã tbb/dbb/dbbb/btb/ttb/ntb/tn/nb hoặc tên vùng).",
                  _obj({"place": S, "source": SOURCE_ARG}, ["place"]), self.get_current_conditions),
             Tool("get_timeseries",
-                 "Chuỗi thời gian theo giờ hoặc theo ngày của một biến tại một điểm, kèm thống kê min/max/trung bình.",
+                 "Chuỗi thời gian theo giờ hoặc theo ngày của một biến tại một điểm, kèm thống kê min/max/trung bình "
+                 "(mưa: thêm tổng `sum`). Hỏi 'N ngày qua' thì dùng bucket hour với hours = 24×N (đủ 24×N giờ); "
+                 "bucket day là theo ngày lịch nên ngày đầu và ngày cuối có thể thiếu giờ.",
                  _obj({"station": S, "metric": METRIC_ARG, "hours": {**I, "description": "số giờ, tối đa 720"},
                        "bucket": {"type": "string", "enum": ["hour", "day"]},
                        "end": {**S, "description": "mốc kết thúc 'YYYY-MM-DDTHH:MM' giờ VN; bỏ trống = bây giờ"},
@@ -260,7 +262,8 @@ class ToolRegistry:
         t_end = parse_time(end) or datetime.now(UTC)
         rows = await self.db.fetch(
             f"SELECT bucket, {col} AS v FROM {view} WHERE station_id = $1 AND source = $2 "
-            f"AND bucket > $4 - make_interval(hours => $3) AND bucket <= $4 AND {col} IS NOT NULL ORDER BY bucket",
+            f"AND bucket > $4::timestamptz - make_interval(hours => $3::int) AND bucket <= $4::timestamptz "
+            f"AND {col} IS NOT NULL ORDER BY bucket",
             st.station_id, src, hours, t_end)
         vals = [float(r["v"]) for r in rows]
         if not vals:

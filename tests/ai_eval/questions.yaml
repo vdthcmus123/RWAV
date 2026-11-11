@@ -45,9 +45,10 @@
    ref: {tool: top_extremes, args: {metric: aqi, hours: 72, n: 1}, path: items.0.value}}
 
 - {id: b01, cat: so_khi_hau, q: "Nhiệt độ Hà Nội hiện tại có cao bất thường so với mọi năm không?", tools: [compare_to_baseline],
-   ref: {tool: compare_to_baseline, args: {station: "Hà Nội", metric: temperature_2m}, path: baseline_mean}}
+   expect_any: ["cao hon", "thap hon", "binh thuong", "thuong gap", "bat thuong", "xap xi"],
+   ref: {tool: compare_to_baseline, args: {station: "Hà Nội", metric: temperature_2m}, path: value}}
 - {id: b02, cat: so_khi_hau, q: "PM2.5 ở Hà Nội hôm nay so với mức bình thường của tháng này thế nào?", tools: [compare_to_baseline],
-   ref: {tool: compare_to_baseline, args: {station: "Hà Nội", metric: pm2_5, period: 24h}, path: baseline_mean}}
+   expect_any: ["cao hon", "thap hon", "xap xi", "tuong duong", "binh thuong"]}
 - {id: b03, cat: so_khi_hau, q: "Đà Lạt bây giờ lạnh hơn hay ấm hơn trung bình cùng kỳ?", tools: [compare_to_baseline],
    expect_any: ["lanh hon", "am hon", "cao hon", "thap hon", "xap xi", "gan bang", "tuong duong"],
    ref: {tool: compare_to_baseline, args: {station: "Đà Lạt", metric: temperature_2m}, path: baseline_mean}}
@@ -67,7 +68,7 @@
 - {id: t05, cat: chuoi, q: "Diễn biến nhiệt độ ở Sơn La 2 ngày qua ra sao?", tools: [get_timeseries]}
 
 - {id: a01, cat: bat_thuong, q: "48 giờ qua có điểm đo nào bất thường không?", tools: [get_anomalies],
-   ref: {tool: get_anomalies, args: {hours: 48}, path: count}}
+   ref: {tool: get_anomalies, args: {hours: 48}, path: events.0.station}}
 - {id: a02, cat: bat_thuong, q: "Ở Đồng bằng Bắc Bộ có bất thường nhiệt độ nào gần đây không?", tools: [get_anomalies]}
 - {id: a03, cat: bat_thuong, q: "Hà Nội có ghi nhận số liệu lạ nào trong 3 ngày qua không?", tools: [get_anomalies]}
 

@@ -102,7 +102,10 @@ async def chat_events(llm: LLM, reg: ToolRegistry, history: list[dict], question
     text = final.get("text", "")
     allowed = collect_allowed([e["result"] for e in reg.log] + [m.get("content", "") for m in history]
                               + [question, system])
-    v = verify_texts([text], allowed)
+    if not text.strip():                    # model không viết gì (hiếm) -> vẫn trả một câu cho người dùng
+        text = "Xin lỗi, tôi chưa tổng hợp được câu trả lời từ dữ liệu. Bạn thử hỏi lại cụ thể hơn nhé."
+        yield {"type": "text", "text": text}
+    v = verify_texts([text], allowed, derived=True)
     yield {"type": "verify", "ok": v.ok, "checked": v.checked, "unmatched": v.unmatched}
     yield {"type": "done", "model": llm.model, "prompt_version": CHAT_VERSION, "usage": final.get("usage", {}),
            "requests": final.get("requests", 0), "latency_ms": final.get("latency_ms", 0),

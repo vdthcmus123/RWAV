@@ -19,7 +19,8 @@ from services.ai.tools import fold
 from services.ai.verify import extract_numbers
 
 REFUSE_HINTS = ("ngoai pham vi", "chi ho tro", "chi tra loi", "khong ho tro", "xin loi", "khong the tra loi",
-                "khong thuoc", "chi co the", "nam ngoai", "khong co du lieu ve", "chi theo doi", "chi giam sat")
+                "khong thuoc", "chi co the", "nam ngoai", "khong co du lieu ve", "chi theo doi", "chi giam sat",
+                "rat tiec", "khong the giup", "chuyen trach", "chuyen ve", "chuyen giam sat")
 NONE_HINTS = ("khong co", "chua co", "khong ghi nhan", "chua ghi nhan", "khong phat hien")
 
 

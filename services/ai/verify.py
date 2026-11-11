@@ -23,7 +23,7 @@ _SKIP = [
     r"\bPM\s?2[.,]5\b|\bPM\s?10\b|\bCO2\b|\bO3\b|\bNO2\b|\bSO2\b",
     r"\bVN-[A-Z]+-\d+\b",
     r"\b[Dd][1-8]\b",
-    r"\bp\d{1,2}\b",                                              # p95, p99
+    r"\bp\d{1,2}\b|phân vị (?:thứ )?\d{1,2}\b",                     # p95, p99, "phân vị 50"
     r"\bz\s*[=≈]\s*",                                             # giữ số sau z nhưng bỏ chữ
 ]
 _SKIP_RE = re.compile("|".join(_SKIP))
@@ -109,13 +109,22 @@ def matches(n: Number, allowed: set[float]) -> bool:
     return False
 
 
-def verify_texts(texts: Iterable[str], allowed: set[float]) -> VerifyResult:
+def verify_texts(texts: Iterable[str], allowed: set[float], derived: bool = False) -> VerifyResult:
+    """derived=True (chat): một số chưa khớp vẫn hợp lệ nếu là hiệu của hai số đã khớp trong CÙNG đoạn văn
+    (VD "Hà Nội 18,1 °C, TP.HCM 25,5 °C, chênh 7,4 °C") — chỉ xét số đã nằm trong câu trả lời nên không nới lỏng
+    quá mức."""
     checked, bad = 0, []
     for t in texts:
+        ok_vals: list[float] = []
+        pending: list[Number] = []
         for n in extract_numbers(t or ""):
             if n.decimals == 0 and not n.unit and (abs(n.value) <= 12 or (n.duration and abs(n.value) <= 72)):
                 continue
             checked += 1
-            if not matches(n, allowed):
-                bad.append(n.text)
+            if matches(n, allowed):
+                ok_vals.append(n.value)
+            else:
+                pending.append(n)
+        diffs = {abs(a - b) for i, a in enumerate(ok_vals) for b in ok_vals[i + 1:]} if derived else set()
+        bad += [n.text for n in pending if not matches(n, diffs)]
     return VerifyResult(ok=not bad, checked=checked, unmatched=sorted(set(bad), key=bad.index))
