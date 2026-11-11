@@ -557,6 +557,20 @@ ghi trong DB và thời gian db-sink đuổi kịp sau khi ngừng bơm · consu
 container (`docker stats`). Sau đó đo 13 endpoint API mà web dùng (lần đầu, p50, p95, req/s với 10 yêu cầu song
 song). Kết quả `data/eval/load_test.json` dùng cho bảng hiệu năng trong báo cáo.
 
+**Kết quả lần đo đầu (12/11/2026, Docker Desktop trên Windows, 1 broker, mỗi service 1 tiến trình):**
+
+| Mức bơm | Tới clean | Trễ ingest → clean p50 / p95 / p99 | DB ghi kịp sau khi ngừng | Lag lớn nhất |
+|---|---|---|---|---|
+| 100 msg/s | 6.000/6.000 | 8 ms / 0,5 s / 2,8 s | ngay | 499 (db-sink) |
+| 1.000 msg/s | 60.000/60.000 | 86 ms / 5,2 s / 6,6 s | 0,1 s | 42.946 (anomaly-processor) |
+| 5.000 msg/s | 300.000/300.000 | 89 s / 169 s / 171 s | 169 s | 289.348 (anomaly-processor) |
+
+Không mất bản ghi ở mức nào. Điểm nghẽn: qc-processor (~1.400 msg/s, do chờ Kafka xác nhận sau mỗi lô 500 bản ghi)
+và anomaly-processor (~1.500 msg/s, đo được ~650 µs/bản ghi). Đã tối ưu: lô 2.000 bản ghi (`QC_BATCH`,
+`ANOMALY_BATCH`), gom message lớn hơn khi gửi, thay `np.median` trên mảng nhỏ (anomaly còn ~300 µs/bản ghi) — chạy
+lại load test để có số sau tối ưu. Tải thật của hệ thống: 66 điểm × (thời tiết + không khí) mỗi 10 giây ≈ 13 msg/s
+với simulator, nên còn dư hơn 100 lần. API: p50 30–46 ms, 160–210 yêu cầu/giây với 10 yêu cầu song song.
+
 **3. Tối ưu đã làm:** chỉ mục `observations (source, station_id, event_time DESC)` cho "số liệu mới nhất theo nguồn"
 (DISTINCT ON), `insights (kind, source, created_at)`, `anomaly_events (source, station_id, event_time)`; cache Redis
 cho tóm tắt bất thường (thanh bên gọi ở mọi trang), tóm tắt nguồn, số liệu DB của trang Hệ thống; diễn biến toàn

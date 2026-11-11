@@ -175,6 +175,39 @@ class LoadTest:
                     res.max_lag[g] = max(res.max_lag.get(g, 0), lag)
             await asyncio.sleep(2)
 
+    async def preflight(self, producer, probe, pool) -> bool:
+        """Gửi thử 20 bản ghi: phải tới clean.observations và vào DB trong 45 giây, nếu không thì dừng và
+        chỉ ra service đang hỏng (đo tiếp chỉ ra số 0 vô nghĩa)."""
+        from rwav_common.schemas import Observation
+
+        lag0 = {}
+        with contextlib.suppress(Exception):
+            s = await probe.sample()
+            lag0 = {g: sum((s.groups.get(g) or {}).get("lag", {}).values()) for g in GROUPS}
+        print(f"Kiểm tra trước: lag hiện tại {lag0}")
+        for i in range(20):
+            o = Observation(station_id="VN-HN-001", source=SOURCE, event_time=stage_time(self.base, 0, i), lat=21.03,
+                            lon=105.85, metrics=fake_metrics(self.rng, i), trace_id=f"load-s0-{i}")
+            await producer.send("raw.weather", value=o.to_bytes(), key=b"VN-HN-001")
+        await producer.flush()
+        t0 = time.monotonic()
+        rows = 0
+        while time.monotonic() - t0 < 45:
+            rows = await pool.fetchval("SELECT count(*) FROM observations WHERE source = 'loadtest'")
+            if len(self.latencies.get("s0", [])) >= 20 and rows >= 20:
+                print(f"  ✓ 20 bản ghi thử đi trọn raw → clean → DB sau {time.monotonic() - t0:.1f}s\n")
+                return True
+            await asyncio.sleep(1)
+        got = len(self.latencies.get("s0", []))
+        print(f"  ✗ Sau 45 giây: {got}/20 bản ghi tới clean.observations, {rows}/20 vào DB.")
+        if got == 0:
+            print("    qc-processor không chuyển bản ghi 'loadtest' sang clean: container đang chạy code cũ?\n"
+                  "    -> docker compose up -d --build   rồi   docker compose logs qc-processor --tail 30")
+        if rows < 20:
+            print("    db-sink không ghi vào DB" + (f" (lag {lag0.get('db-sink'):,})" if lag0.get("db-sink") else "")
+                  + " -> docker compose logs db-sink --tail 40")
+        return False
+
     async def stage(self, producer, probe, pool, rate: float, idx: int) -> StageResult:
         from rwav_common.schemas import Observation
         from rwav_common.stations import load_stations
@@ -244,6 +277,8 @@ class LoadTest:
         await asyncio.sleep(3)
         results = []
         try:
+            if not await self.preflight(producer, probe, pool):
+                return results
             for i, rate in enumerate(self.a.rates, 1):
                 results.append(await self.stage(producer, probe, pool, rate, i))
                 if i < len(self.a.rates):

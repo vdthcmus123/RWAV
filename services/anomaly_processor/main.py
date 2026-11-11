@@ -38,6 +38,7 @@ from services.anomaly_processor.ml import IForestScorer, nearest_neighbors
 from services.anomaly_processor.settings import load_config
 
 log = logging.getLogger("anomaly-processor")
+BATCH = int(os.environ.get("ANOMALY_BATCH") or 2000)        # số bản ghi tối đa mỗi lô
 
 GROUP = os.environ.get("ANOMALY_GROUP", "anomaly-processor")
 OFFSET_RESET = os.environ.get("ANOMALY_OFFSET_RESET", "latest")
@@ -137,8 +138,9 @@ async def main_async() -> None:
                     "python scripts/evaluate_detectors.py", model_path)
     refresher = asyncio.create_task(refresh_loop(engine, base, watcher))
     consumer = await create_consumer([Topic.CLEAN_OBSERVATIONS, Topic.CONTROL], group_id=GROUP,
-                                     auto_offset_reset=OFFSET_RESET)
-    producer = await create_producer()
+                                     auto_offset_reset=OFFSET_RESET, max_poll_records=BATCH)
+    # tuần 13 (load test): lô lớn hơn -> mỗi lần flush + commit (chờ Kafka xác nhận) gánh nhiều bản ghi hơn
+    producer = await create_producer(linger_ms=10, max_batch_size=256 * 1024)
     counts: Counter = Counter()
     kinds: Counter = Counter()
     t0 = time.monotonic()
@@ -149,7 +151,7 @@ async def main_async() -> None:
              c.ensemble.weights, c.ensemble.vote)
     try:
         while True:
-            batch = await consumer.getmany(timeout_ms=500, max_records=500)
+            batch = await consumer.getmany(timeout_ms=500, max_records=BATCH)
             for records in batch.values():
                 for rec in records:
                     if rec.topic == Topic.CONTROL:      # replayer bắt đầu lại -> quên trạng thái detector của nguồn

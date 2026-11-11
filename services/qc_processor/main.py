@@ -29,6 +29,7 @@ from rwav_common.topics import Topic
 from services.qc_processor.rules import QualityControl
 
 log = logging.getLogger("qc-processor")
+BATCH = int(os.environ.get("QC_BATCH") or 2000)        # số bản ghi tối đa mỗi lô
 
 GROUP = os.environ.get("QC_GROUP", "qc-processor")
 OFFSET_RESET = os.environ.get("QC_OFFSET_RESET", "latest")
@@ -62,15 +63,16 @@ async def main_async() -> None:
     qc = QualityControl(load_stations())
     await seed_from_db(qc)
     consumer = await create_consumer([Topic.RAW_WEATHER, Topic.RAW_AQI, Topic.CONTROL], group_id=GROUP,
-                                     auto_offset_reset=OFFSET_RESET)
-    producer = await create_producer()
+                                     auto_offset_reset=OFFSET_RESET, max_poll_records=BATCH)
+    # tuần 13 (load test): lô lớn hơn -> mỗi lần flush + commit (chờ Kafka xác nhận) gánh nhiều bản ghi hơn
+    producer = await create_producer(linger_ms=10, max_batch_size=256 * 1024)
     counts: Counter = Counter()
     reasons: Counter = Counter()
     t0 = time.monotonic()
     log.info("qc-processor đọc raw.weather, raw.aqi (group %s, reset=%s)", GROUP, OFFSET_RESET)
     try:
         while True:
-            batch = await consumer.getmany(timeout_ms=500, max_records=500)
+            batch = await consumer.getmany(timeout_ms=500, max_records=BATCH)
             for records in batch.values():
                 for rec in records:
                     if rec.topic == Topic.CONTROL:      # replayer bắt đầu lại -> quên trạng thái QC của nguồn

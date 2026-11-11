@@ -90,11 +90,25 @@ def rates(prev: Sample | None, cur: Sample) -> dict[str, float | None]:
     return {t: round(max(0, cur.ends[t] - prev.ends.get(t, cur.ends[t])) / dt, 2) for t in cur.ends}
 
 
-def group_lag(end: dict[tuple[str, int], int], committed: dict[tuple[str, int], int]) -> dict[str, int]:
-    """Lag theo topic của một group: Σ (end − committed) trên các partition group đã commit."""
+# Topic mà mỗi service đang đọc. Kafka giữ offset cũ của topic group KHÔNG còn đọc (VD db-sink từng đọc raw.*
+# ở bản đầu) -> nếu cộng vào, lag "ảo" tăng mãi theo lượng dữ liệu thô. Group lạ: tính mọi topic.
+GROUP_TOPICS: dict[str, set[str]] = {
+    "qc-processor": {"raw.weather", "raw.aqi", "control"},
+    "db-sink": {"clean.observations", "anomalies", "alerts"},
+    "anomaly-processor": {"clean.observations", "control"},
+    "alert-manager": {"clean.observations", "anomalies", "control"},
+    "insight-worker": {"alerts", "control"},
+    "api-live": {"clean.observations", "anomalies", "alerts"},
+    "replayer": {"control"}, "simulator": {"control"},
+}
+
+
+def group_lag(end: dict[tuple[str, int], int], committed: dict[tuple[str, int], int],
+              topics: set[str] | None = None) -> dict[str, int]:
+    """Lag theo topic của một group: Σ (end − committed) trên các partition group đã commit (chỉ topic đang đọc)."""
     out: dict[str, int] = {}
     for (topic, p), off in committed.items():
-        if off is None or off < 0 or (topic, p) not in end:
+        if off is None or off < 0 or (topic, p) not in end or (topics is not None and topic not in topics):
             continue
         out[topic] = out.get(topic, 0) + max(0, end[(topic, p)] - off)
     return out
@@ -141,6 +155,27 @@ class KafkaProbe:
                 with contextlib.suppress(Exception):
                     await c.close() if hasattr(c, "close") else await c.stop()
 
+    async def describe(self, ids: list[str]) -> dict[str, dict]:
+        """Trạng thái + số thành viên của các group. Gửi DescribeGroups v2 thay vì để aiokafka tự chọn v3:
+        aiokafka 0.12 khai báo nhầm kiểu phản hồi của v3 (thiếu authorized_operations) -> lỗi
+        "Buffer underrun decoding string" và đứt kết nối với Kafka 3.x."""
+        from aiokafka.protocol.admin import DescribeGroupsRequest_v2
+
+        out: dict[str, dict] = {}
+        if not ids:
+            return out
+        try:
+            by_node: dict[int, list[str]] = {}
+            for gid in ids:
+                by_node.setdefault(await self.admin.find_coordinator(gid), []).append(gid)
+            for node, gids in by_node.items():
+                resp = await self.admin._send_request(DescribeGroupsRequest_v2(groups=gids), node)
+                for g in getattr(resp, "groups", []) or []:
+                    out[g[1]] = {"state": g[2], "members": len(g[5] or [])}
+        except Exception as e:  # noqa: BLE001
+            log.debug("Không đọc được trạng thái consumer group: %s", e)
+        return out
+
     async def sample(self) -> Sample:
         from aiokafka import TopicPartition
 
@@ -154,16 +189,12 @@ class KafkaProbe:
             listed = await self.admin.list_consumer_groups()
             ids = sorted({g[0] if isinstance(g, (tuple, list)) else str(g) for g in listed})
             ids = [g for g in ids if not g.startswith("api-monitor")]
-            desc = {}
-            with contextlib.suppress(Exception):
-                for resp in await self.admin.describe_consumer_groups(ids):
-                    for g in getattr(resp, "groups", []) or []:
-                        desc[g[1]] = {"state": g[2], "members": len(g[5] or [])}
+            desc = await self.describe(ids)
             for gid in ids:
                 offs = await self.admin.list_consumer_group_offsets(gid)
                 committed = {(tp.topic, tp.partition): int(getattr(m, "offset", -1)) for tp, m in offs.items()}
                 groups[gid] = {"state": desc.get(gid, {}).get("state"), "members": desc.get(gid, {}).get("members"),
-                               "lag": group_lag(end, committed)}
+                               "lag": group_lag(end, committed, GROUP_TOPICS.get(gid))}
         except Exception as e:  # noqa: BLE001
             log.debug("Không đọc được consumer group: %s", e)
         return Sample(time.time(), ends, groups)

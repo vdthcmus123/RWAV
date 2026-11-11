@@ -123,6 +123,7 @@ def test_monitor_rates_lag_quantiles_snapshot():
     end = {("raw.weather", 0): 50, ("raw.weather", 1): 40, ("raw.aqi", 0): 9}
     assert mon.group_lag(end, {("raw.weather", 0): 45, ("raw.weather", 1): -1, ("raw.aqi", 0): 9}) == \
         {"raw.weather": 5, "raw.aqi": 0}
+    assert mon.group_lag(end, {("raw.weather", 0): 1, ("raw.aqi", 0): 2}, {"raw.aqi"}) == {"raw.aqi": 7}
     assert mon.quantile([1, 2, 3, 4], 0.5) == 2.5 and mon.quantile([], 0.5) is None
     mon.LATENCY.clear()
     now = datetime.now(UTC)
