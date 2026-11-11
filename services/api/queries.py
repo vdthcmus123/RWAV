@@ -280,6 +280,8 @@ FROM detector_evaluations WHERE split = 'online' ORDER BY created_at DESC LIMIT 
 # ------------------------------------------------------------------ Insight Card (tuần 10)
 SQL_INSIGHT_LATEST = """SELECT * FROM insights WHERE alert_id = $1 AND kind = 'alert_card'
                         ORDER BY created_at DESC LIMIT 1"""
+SQL_BULLETIN_LATEST = """SELECT * FROM insights WHERE kind = 'daily_bulletin' AND source = $1
+                         ORDER BY created_at DESC LIMIT 1"""
 SQL_INSIGHTS = """SELECT i.*, a.title AS alert_title_now, a.status AS alert_status_now FROM insights i
                   LEFT JOIN alerts a USING (alert_id)
                   WHERE i.kind = 'alert_card' AND ($1::text IS NULL OR i.source = $1)

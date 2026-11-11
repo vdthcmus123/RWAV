@@ -269,11 +269,22 @@ export interface InsightEvidence {
   result: Record<string, unknown>;
 }
 
+export interface BulletinContent {
+  title: string;
+  headline: string;
+  temperature: string;
+  rain: string;
+  air: string;
+  alerts: string;
+  outlook: string;
+  advice: string;
+}
+
 export interface Insight {
   insight_id: string;
   alert_id: string | null;
   created_at: string;
-  content: InsightContent;
+  content: InsightContent & Partial<BulletinContent>;
   model: string | null;
   prompt_version: string | null;
   source: string | null;

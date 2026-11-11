@@ -214,6 +214,8 @@ services:
       INSIGHT_DEBOUNCE_S: ${INSIGHT_DEBOUNCE_S:-60}
       INSIGHT_MAX_PER_HOUR: ${INSIGHT_MAX_PER_HOUR:-15}
       INSIGHT_MAX_REQUESTS_PER_DAY: ${INSIGHT_MAX_REQUESTS_PER_DAY:-300}
+      BULLETIN_HOUR: ${BULLETIN_HOUR:-6}
+      BULLETIN_SOURCES: ${BULLETIN_SOURCES:-open_meteo}
     volumes:
       - ./config:/app/config:ro
 
@@ -237,6 +239,9 @@ services:
       SERVICE_NAME: api
       API_BRIDGE: "1"          # tiến trình này đọc Kafka và phát lên Redis cho WebSocket
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}          # tuần 11: AI Analyst chat
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      AI_CHAT_MAX_PER_HOUR: ${AI_CHAT_MAX_PER_HOUR:-60}
     volumes:
       - ./config:/app/config:ro
     healthcheck:

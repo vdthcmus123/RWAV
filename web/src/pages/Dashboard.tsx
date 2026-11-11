@@ -1,5 +1,6 @@
 // Tổng quan: bản đồ 34 tỉnh + những gì cần nhìn ngay (KPI, diễn biến 48 giờ, không khí, xếp hạng tỉnh).
 // Các biểu đồ phân tích chi tiết nằm ở trang Phân tích (#/analysis).
+import { BulletinPanel } from "../components/BulletinPanel";
 import { Icon } from "../components/Icons";
 import { AqiPanel, KpiRow, NationalTrendPanel, ProvinceRanking } from "../components/panels";
 import { ErrorBox, Panel, Skeleton } from "../components/ui";
@@ -25,6 +26,7 @@ export function Dashboard() {
 
       <div className="flex min-h-0 min-w-0 flex-col gap-3">
         <KpiRow stations={st} latest={latest} />
+        <BulletinPanel />
         <NationalTrendPanel className="min-h-[250px] flex-1" source={source} metric={metric} />
         <div className="grid min-h-[300px] flex-1 grid-cols-1 gap-3 lg:grid-cols-2">
           <Panel title="Chất lượng không khí (VN_AQI)" subtitle="Số điểm theo mức · nơi có AQI cao nhất">

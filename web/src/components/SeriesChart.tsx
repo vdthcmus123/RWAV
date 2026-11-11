@@ -7,6 +7,7 @@ import { axisBase, fmtFull, INK, legendBase, num, timeAxisLabel, tipRow, tooltip
 import { AQI_LEVELS, aqiLevel, fmtNumber } from "../lib/metrics";
 import type { AnomalyItem, SeriesPoint } from "../lib/types";
 import { DOWN, TYPE_LABEL, UP } from "../lib/anomaly";
+import { useStore } from "../store";
 import { EChart } from "./EChart";
 import { Empty, ErrorBox, Skeleton } from "./ui";
 
@@ -102,7 +103,7 @@ export function SeriesChart({ stationId, source, hours, series, unit, decimals =
           }
           for (const p of ps as { seriesName: string; data: { a?: AnomalyItem } }[]) {
             const an = p.seriesName === "Bất thường" ? p.data?.a : undefined;
-            if (an) rows.push(`<div style="margin-top:4px;color:${an.deviation >= 0 ? UP : DOWN}">▲ Bất thường · ${TYPE_LABEL[an.anomaly_type]} · z = ${fmtNumber(an.deviation, 2)}</div>`);
+            if (an) rows.push(`<div style="margin-top:4px;color:${an.deviation >= 0 ? UP : DOWN}">▲ Bất thường · ${TYPE_LABEL[an.anomaly_type]} · z = ${fmtNumber(an.deviation, 2)}</div><div style="color:${INK.muted}">Bấm vào ▲ để AI giải thích vì sao</div>`);
           }
           return `<div style="margin-bottom:4px;color:${INK.secondary}">${fmtFull(arr[0].axisValue)}</div>${rows.join("")}`;
         },
@@ -126,5 +127,13 @@ export function SeriesChart({ stationId, source, hours, series, unit, decimals =
   if (err) return <ErrorBox error={err} />;
   if (loading) return <Skeleton className="h-full" />;
   if (!option) return <Empty title="Chưa có số liệu trong khoảng thời gian này" hint="Thử nguồn khác hoặc khoảng thời gian dài hơn" />;
-  return <div style={{ height }} className="h-full"><EChart option={option} /></div>;
+  const openExplain = useStore((s) => s.openExplain);
+  return (
+    <div style={{ height }} className="h-full">
+      <EChart option={option} onClick={(p) => {
+        const a = (p.data as { a?: AnomalyItem } | undefined)?.a;
+        if (p.seriesName === "Bất thường" && a) openExplain(a);
+      }} />
+    </div>
+  );
 }

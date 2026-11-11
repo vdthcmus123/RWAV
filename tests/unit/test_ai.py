@@ -208,3 +208,145 @@ def test_scheduler_llm_quota():
     s2 = Scheduler({"open_meteo"})
     s2.pause_llm(t, 120)
     assert not s2.llm_allowed(t + timedelta(seconds=60))[0] and s2.llm_allowed(t + timedelta(seconds=121))[0]
+
+
+# ---------------------------------------------------------------- tuần 11: chat, stream, bản tin, đánh giá
+def collect(agen) -> list[dict]:
+    async def go():
+        return [e async for e in agen]
+    return run(go())
+
+
+def test_sse_chunk_and_merge():
+    from services.ai.llm import merge_part, sse_chunk
+    parts: list[dict] = []
+    for ch in [{"candidates": [{"content": {"parts": [{"text": "Hà Nội "}]}}]},
+               {"candidates": [{"content": {"parts": [{"text": "39,6 °C"}]}, "finishReason": "STOP"}],
+                "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 3, "totalTokenCount": 8}}]:
+        new, usage, fin = sse_chunk(ch)
+        for p in new:
+            merge_part(parts, p)
+    assert parts == [{"text": "Hà Nội 39,6 °C"}]
+    assert usage["total_tokens"] == 8 and fin == "STOP"
+    new, usage, fin = sse_chunk({"candidates": [{"content": {"parts": [
+        {"functionCall": {"name": "top_extremes", "args": {}}, "thoughtSignature": "s"}]}}]})
+    assert new[0]["thoughtSignature"] == "s" and usage is None and fin is None
+
+
+def test_chat_events_tool_text_verify_done():
+    from services.ai.chat import chat_events
+    llm = MockLLM([{"call": "compare_to_baseline", "args": {"station": "Hà Nội", "metric": "temperature_2m"}},
+                   "Hà Nội đang 39,6 °C, cao hơn trung bình 33,5 °C khoảng 6,1 °C."])
+    ev = collect(chat_events(llm, fake_reg(), [], "Hà Nội có nóng bất thường không?"))
+    types = [e["type"] for e in ev]
+    assert types[:2] == ["tool_call", "tool_result"] and types[-2:] == ["verify", "done"]
+    assert "".join(e["text"] for e in ev if e["type"] == "text").startswith("Hà Nội đang 39,6")
+    assert ev[-2]["ok"] and ev[-1]["tools"] == ["compare_to_baseline"]
+    assert "Bây giờ là" in llm.seen[0]["system"]
+
+
+def test_chat_events_flags_invented_number_and_history():
+    from services.ai.chat import build_contents, chat_events
+    hist = [{"role": "user", "content": "Hà Nội 35 độ à?"}, {"role": "assistant", "content": "Đúng vậy."}]
+    ev = collect(chat_events(MockLLM(["Hôm qua 35 độ, hôm nay 41,7 °C."]), fake_reg(), hist, "Còn hôm nay?"))
+    v = next(e for e in ev if e["type"] == "verify")
+    assert not v["ok"] and v["unmatched"] == ["41,7"]          # 35 có trong lịch sử -> hợp lệ
+    c = build_contents(hist * 10, "x", max_turns=8)
+    assert len(c) == 9 and c[-1]["parts"][0]["text"] == "x" and c[1]["role"] == "model"
+
+
+def test_chat_events_rate_limited():
+    from services.ai.chat import chat_events
+    ev = collect(chat_events(MockLLM([RateLimited("429")]), fake_reg(), [], "?"))
+    assert ev == [{"type": "error", "message": ev[0]["message"]}] and "hết lượt" in ev[0]["message"]
+
+
+def test_explain_question():
+    from services.ai.chat import explain_question
+    q = explain_question({"metric": "temperature_2m", "event_time": "2026-06-11T07:00:00Z", "anomaly_type": "spike",
+                          "value": 39.64, "expected": 33.5, "deviation": 3.391}, "Hà Nội")
+    assert "nhiệt độ tại Hà Nội lúc 14:00" in q and "đột biến" in q and "39,6" in q and "3,39" in q
+
+
+BUL_DATA = {
+    "hottest_24h": {"unit": "°C", "items": [{"station": "Biên Hòa (VN-DNA-001)", "value": 36.2}]},
+    "coldest_24h": {"unit": "°C", "items": [{"station": "Sa Pa (VN-LC-002)", "value": 9.4}]},
+    "rain_24h": {"unit": "mm", "items": [{"station": "Huế (VN-HUE-001)", "value": 85.0}]},
+    "pm25_24h": {"unit": "µg/m³", "items": [{"station": "Hà Nội (VN-HN-001)", "value": 72.3}]},
+    "active_alerts": {"count": 1, "alerts": [DETAIL]},
+    "anomalies_24h": {"count": 0, "events": []},
+    "forecast": [{"station": "Hà Nội (VN-HN-001)", "days": [{"date": "12/11", "temp_max_c": 25.0, "temp_min_c": 19.0,
+                                                            "rain_prob_pct": 10}]}],
+}
+
+
+def test_template_bulletin_and_generate():
+    from services.ai.bulletin import SECTION_KEYS, generate_bulletin, parse_bulletin, template_bulletin
+    b = template_bulletin(BUL_DATA, "12/11/2026")
+    assert all(b[k] for k in ("title", "headline", *SECTION_KEYS, "advice"))
+    assert "Biên Hòa" in b["temperature"] and "Huế" in b["rain"] and "12/11/2026" in b["title"]
+    full = {k: "x" for k in ("title", *SECTION_KEYS, "advice")} | {"headline": "b"}
+    assert parse_bulletin("```json\n" + json.dumps(full) + "\n```")["headline"] == "b"
+    assert parse_bulletin('{"title": "a", "headline": "b"}') is None          # thiếu mục -> dùng bản mẫu
+    assert parse_bulletin("không phải json") is None
+
+    class BulReg(FakeRegistry):
+        async def call(self, name, args=None):
+            key = {"temperature_2m": "hottest_24h" if (args or {}).get("order") != "min" else "coldest_24h",
+                   "precipitation": "rain_24h", "pm2_5": "pm25_24h"}.get((args or {}).get("metric"))
+            r = BUL_DATA.get(key) if key else {"get_active_alerts": BUL_DATA["active_alerts"],
+                                               "get_anomalies": BUL_DATA["anomalies_24h"],
+                                               "get_forecast": BUL_DATA["forecast"][0]}.get(name, {})
+            self.log.append({"tool": name, "args": dict(args or {}), "result": r})
+            return r
+
+    res = run(generate_bulletin(BulReg({}), None))
+    assert res.mode == "template" and res.verified
+    good = {"title": "Bản tin 12/11", "headline": "Biên Hòa nóng nhất 36,2 °C; Huế mưa 85 mm.",
+            "temperature": "Biên Hòa 36,2 °C, Sa Pa 9,4 °C.", "rain": "Huế 85 mm.", "air": "Hà Nội PM2.5 72,3.",
+            "alerts": "1 cảnh báo nắng nóng.", "outlook": "Hà Nội 19–25 °C.", "advice": "Mang ô khi tới Huế."}
+    res = run(generate_bulletin(BulReg({}), MockLLM([json.dumps(good, ensure_ascii=False)])))
+    assert res.mode == "llm" and res.verified and res.content["headline"] == good["headline"]
+    bad = {**good, "headline": "Biên Hòa nóng nhất 38,8 °C."}
+    res = run(generate_bulletin(BulReg({}), MockLLM([json.dumps(bad, ensure_ascii=False)] * 2)))
+    assert res.mode == "template" and "38,8" in res.issues
+
+
+def test_bulletin_due(monkeypatch):
+    import services.insight_worker.main as wm
+    monkeypatch.setattr(wm, "BULLETIN_HOUR", 6)
+    monkeypatch.setattr(wm, "BULLETIN_SOURCES", ["open_meteo"])
+    app = wm.App.__new__(wm.App)
+    app.bulletin_done, app.bulletin_requests = {}, []
+    before = datetime(2026, 11, 11, 22, 30, tzinfo=UTC)          # 5:30 giờ VN
+    after = datetime(2026, 11, 11, 23, 5, tzinfo=UTC)            # 6:05 giờ VN
+    assert app.bulletin_due(before) == []
+    assert app.bulletin_due(after) == ["open_meteo"]
+    app.bulletin_done["open_meteo"] = "2026-11-12"
+    assert app.bulletin_due(after) == []
+    app.bulletin_requests += ["simulator", "simulator"]
+    assert app.bulletin_due(before) == ["simulator"] and app.bulletin_requests == []
+
+
+def test_ai_eval_grading():
+    from services.ai.evaluation import contains_name, contains_number, get_path, grade, summarize
+    assert get_path({"items": [{"station": "X"}]}, "items.0.station") == "X"
+    assert get_path({"items": []}, "items.0.station") is None
+    assert contains_number("Hà Nội đang 39,6 °C", 39.64) and contains_number("khoảng 40 °C", 39.64)
+    assert not contains_number("khoảng 38 °C", 39.64)
+    assert contains_number("Hiện không có cảnh báo nào.", 0)
+    assert contains_name("Nóng nhất là Ha Noi.", "Hà Nội (VN-HN-001)")
+    assert contains_name("Hồ Chí Minh 33 °C", "TP. Hồ Chí Minh (VN-HCM-001)")
+    q = {"id": "x", "q": "?", "tools": ["top_extremes"]}
+    g = grade(q, "Hà Nội 40,1 °C", ["top_extremes"], 40.1, {"ok": True, "unmatched": []})
+    assert g.passed and g.answer_ok
+    g = grade(q, "Hà Nội 40,1 °C", ["get_current_conditions"], 40.1, {"ok": True})
+    assert not g.passed and not g.tool_ok
+    g = grade(q, "Chưa có dữ liệu.", ["top_extremes"], None, {"ok": True})
+    assert g.passed and g.answer_ok is None
+    r = grade({"id": "o", "q": "?", "tools": [], "refuse": True}, "Xin lỗi, tôi chỉ hỗ trợ thời tiết.", [], None, None)
+    assert r.passed
+    r2 = grade({"id": "o", "q": "?", "tools": [], "refuse": True}, "Giá vàng là 90 triệu.", [], None, None)
+    assert not r2.passed
+    s = summarize([g, r, r2])
+    assert s["n"] == 3 and s["pass_pct"] == 66.7 and s["by_cat"]

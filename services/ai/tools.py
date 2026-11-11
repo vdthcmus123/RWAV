@@ -66,6 +66,16 @@ def vn_time(t: datetime | None, with_date: bool = True) -> str | None:
     return lt.strftime("%H:%M %d/%m" if with_date else "%H:%M")
 
 
+def parse_time(s: str | None) -> datetime | None:
+    """'2026-06-11T14:00', '2026-06-11 14:00' (giờ VN) hoặc ISO có múi giờ -> datetime UTC."""
+    if not s:
+        return None
+    t = datetime.fromisoformat(str(s).strip().replace("Z", "+00:00").replace(" ", "T"))
+    if t.tzinfo is None:
+        t = (t - VN).replace(tzinfo=UTC)
+    return t.astimezone(UTC)
+
+
 def fold(s: str) -> str:
     """Bỏ dấu, chữ thường: 'Hà Nội' -> 'ha noi' (để tìm tên địa điểm không phân biệt dấu)."""
     s = unicodedata.normalize("NFD", s.replace("đ", "d").replace("Đ", "D"))
@@ -180,15 +190,17 @@ class ToolRegistry:
                  _obj({"place": S, "source": SOURCE_ARG}, ["place"]), self.get_current_conditions),
             Tool("get_timeseries",
                  "Chuỗi thời gian theo giờ hoặc theo ngày của một biến tại một điểm, kèm thống kê min/max/trung bình.",
-                 _obj({"station": S, "metric": METRIC_ARG, "hours": {**I, "description": "số giờ gần nhất, tối đa 720"},
-                       "bucket": {"type": "string", "enum": ["hour", "day"]}, "source": SOURCE_ARG},
-                      ["station", "metric"]), self.get_timeseries),
+                 _obj({"station": S, "metric": METRIC_ARG, "hours": {**I, "description": "số giờ, tối đa 720"},
+                       "bucket": {"type": "string", "enum": ["hour", "day"]},
+                       "end": {**S, "description": "mốc kết thúc 'YYYY-MM-DDTHH:MM' giờ VN; bỏ trống = bây giờ"},
+                       "source": SOURCE_ARG}, ["station", "metric"]), self.get_timeseries),
             Tool("compare_to_baseline",
                  "So giá trị hiện tại (hoặc trung bình 24 giờ) với khí hậu nền cùng tháng, cùng giờ tại điểm đó: "
                  "trung bình, độ lệch chuẩn, các phân vị, chênh lệch và z-score.",
                  _obj({"station": S, "metric": METRIC_ARG,
-                       "period": {"type": "string", "enum": ["now", "24h"]}, "source": SOURCE_ARG},
-                      ["station", "metric"]), self.compare_to_baseline),
+                       "period": {"type": "string", "enum": ["now", "24h"]},
+                       "at": {**S, "description": "xét tại thời điểm 'YYYY-MM-DDTHH:MM' giờ VN thay vì mới nhất"},
+                       "source": SOURCE_ARG}, ["station", "metric"]), self.compare_to_baseline),
             Tool("get_anomalies", "Các sự kiện bất thường gần đây (lọc theo vùng, điểm, biến).",
                  _obj({"region": S, "station": S, "metric": METRIC_ARG, "hours": I, "source": SOURCE_ARG}),
                  self.get_anomalies),
@@ -198,13 +210,18 @@ class ToolRegistry:
                  "Chi tiết một cảnh báo: mức, các điểm bị ảnh hưởng và giá trị hiện tại, lịch sử đổi mức, "
                  "ngưỡng áp dụng.",
                  _obj({"alert_id": S}, ["alert_id"]), self.get_alert_detail),
-            Tool("top_extremes", "Các điểm có giá trị cao nhất (hoặc thấp nhất) của một biến trong N giờ qua.",
+            Tool("top_extremes", "Các điểm có giá trị cao nhất (hoặc thấp nhất) của một biến trong N giờ qua "
+                 "(mưa: tổng lượng mưa trong N giờ).",
                  _obj({"metric": METRIC_ARG, "hours": I, "n": I, "order": {"type": "string", "enum": ["max", "min"]},
                        "region": S, "source": SOURCE_ARG}, ["metric"]), self.top_extremes),
             Tool("find_similar_events",
                  "Các cảnh báo cùng loại đã xảy ra trước đây (cùng vùng nếu có) trong dữ liệu hệ thống đã lưu.",
                  _obj({"hazard_type": {"type": "string", "enum": list(HAZARD_NAME)}, "region": S, "station": S,
                        "source": SOURCE_ARG}, ["hazard_type"]), self.find_similar_events),
+            Tool("get_forecast",
+                 "Dự báo thời tiết và chất lượng không khí 1–3 ngày tới cho một điểm hoặc tỉnh (Open-Meteo): nhiệt "
+                 "độ cao/thấp nhất, lượng mưa, khả năng mưa, gió giật, chỉ số UV, AQI cao nhất mỗi ngày.",
+                 _obj({"place": S, "days": {**I, "description": "1–3"}}, ["place"]), self.get_forecast),
             Tool("get_insight_facts",
                  "Các phát hiện từ phân tích dữ liệu lịch sử (EDA): mùa vụ, chu kỳ ngày, tương quan, nguy cơ… "
                  "cho một điểm, vùng hoặc toàn quốc.",
@@ -230,7 +247,7 @@ class ToolRegistry:
                                                               "note": "chưa có số liệu trong 6 giờ qua"}
 
     async def get_timeseries(self, station: str, metric: str, hours: int = 72, bucket: str = "hour",
-                             source: str | None = None) -> dict:
+                             end: str | None = None, source: str | None = None) -> dict:
         st = self._one(station)
         if metric not in METRICS:
             return {"error": f"biến không hợp lệ: {metric}"}
@@ -240,10 +257,11 @@ class ToolRegistry:
         if col is None:
             return {"error": f"{metric} không có tổng hợp theo {bucket}"}
         view = "obs_hourly" if bucket == "hour" else "obs_daily"
+        t_end = parse_time(end) or datetime.now(UTC)
         rows = await self.db.fetch(
             f"SELECT bucket, {col} AS v FROM {view} WHERE station_id = $1 AND source = $2 "
-            f"AND bucket > now() - make_interval(hours => $3) AND {col} IS NOT NULL ORDER BY bucket",
-            st.station_id, src, hours)
+            f"AND bucket > $4 - make_interval(hours => $3) AND bucket <= $4 AND {col} IS NOT NULL ORDER BY bucket",
+            st.station_id, src, hours, t_end)
         vals = [float(r["v"]) for r in rows]
         if not vals:
             return {"station": self.station_label(st.station_id), "metric": metric, "points": [],
@@ -252,20 +270,29 @@ class ToolRegistry:
         pts = [[vn_time(r["bucket"]), r1(r["v"])] for r in rows[::step]]
         imax = max(range(len(vals)), key=vals.__getitem__)
         imin = min(range(len(vals)), key=vals.__getitem__)
+        extra = {"sum": r1(sum(vals))} if metric == "precipitation" else {}   # mưa: tổng lượng trong khoảng
         return {"station": self.station_label(st.station_id), "metric": metric, "unit": METRICS[metric][3],
-                "bucket": bucket, "hours": hours, "n": len(vals), "mean": r1(sum(vals) / len(vals)),
+                "bucket": bucket, "hours": hours, "n": len(vals), **extra, "mean": r1(sum(vals) / len(vals)),
                 "max": r1(vals[imax]), "max_time": vn_time(rows[imax]["bucket"]),
                 "min": r1(vals[imin]), "min_time": vn_time(rows[imin]["bucket"]),
                 "first": r1(vals[0]), "last": r1(vals[-1]), "change": r1(vals[-1] - vals[0]), "points": pts}
 
-    async def compare_to_baseline(self, station: str, metric: str, period: str = "now",
+    async def compare_to_baseline(self, station: str, metric: str, period: str = "now", at: str | None = None,
                                   source: str | None = None) -> dict:
         st = self._one(station)
         if metric not in METRICS:
             return {"error": f"biến không hợp lệ: {metric}"}
         src = self._src(source)
         col = METRICS[metric][0]
-        if period == "24h":
+        t_at = parse_time(at)
+        if t_at is not None:
+            row = await self.db.fetchrow(
+                f"SELECT {col} AS v, event_time AS t FROM observations WHERE station_id = $1 AND source = $2 "
+                f"AND {col} IS NOT NULL "
+                f"AND event_time BETWEEN $3 - interval '90 minutes' AND $3 + interval '90 minutes' "
+                f"ORDER BY abs(extract(epoch FROM event_time - $3)) LIMIT 1", st.station_id, src, t_at)
+            period = "now"
+        elif period == "24h":
             row = await self.db.fetchrow(
                 f"SELECT avg({col}) AS v, max(event_time) AS t, count(*) AS n FROM observations "
                 f"WHERE station_id = $1 AND source = $2 AND event_time > now() - interval '24 hours' "
@@ -291,7 +318,8 @@ class ToolRegistry:
                 st.station_id, metric, local.month, local.hour)
         v = float(row["v"])
         out = {"station": self.station_label(st.station_id), "metric": metric, "unit": METRICS[metric][3],
-               "period": "trung bình 24 giờ qua" if period == "24h" else "giá trị mới nhất",
+               "period": "trung bình 24 giờ qua" if period == "24h" else
+               ("giá trị tại thời điểm hỏi" if t_at is not None else "giá trị mới nhất"),
                "time": vn_time(t), "value": r1(v), "month": local.month,
                "hour": None if period == "24h" else local.hour}
         if c is None or c["mean"] is None:
@@ -394,6 +422,8 @@ class ToolRegistry:
         src = self._src(source)
         col = METRICS[metric][1]
         agg = "min" if order == "min" else "max"
+        if metric == "precipitation" and order != "min":
+            agg = "sum"                                   # mưa: tổng lượng trong khoảng thời gian
         ids = None
         if region:
             got = self.resolve(region)
@@ -406,7 +436,8 @@ class ToolRegistry:
             f"AND ($3::text[] IS NULL OR station_id = ANY($3)) GROUP BY 1 "
             f"ORDER BY 2 {'ASC' if agg == 'min' else 'DESC'} "
             f"LIMIT $4", src, max(1, min(int(hours), 720)), ids, max(1, min(int(n), 15)))
-        return {"metric": metric, "unit": METRICS[metric][3], "order": order, "hours": hours,
+        what = {"sum": f"tổng {hours} giờ", "max": "giá trị theo giờ cao nhất", "min": "giá trị theo giờ thấp nhất"}
+        return {"metric": metric, "unit": METRICS[metric][3], "order": order, "hours": hours, "aggregate": what[agg],
                 "items": [{"station": self.station_label(r["station_id"]), "value": r1(r["v"])} for r in rows]}
 
     async def find_similar_events(self, hazard_type: str, region: str | None = None, station: str | None = None,
@@ -421,6 +452,33 @@ class ToolRegistry:
             "ORDER BY started_at DESC LIMIT 8", src, hazard_type, code)
         return {"hazard_type": hazard_type, "count": len(rows), "events": [self._alert_brief(r) for r in rows],
                 "note": "chỉ gồm cảnh báo hệ thống đã ghi nhận từ khi vận hành"}
+
+    async def get_forecast(self, place: str, days: int = 2) -> dict:
+        import httpx
+
+        from services.api.forecast import fetch_forecast
+
+        st = self._one(place)
+        days = max(1, min(int(days), 3))
+        now = datetime.now(UTC)
+        hit = _FORECAST_CACHE.get(st.station_id)
+        if hit is None or now - hit[0] > timedelta(minutes=30):
+            async with httpx.AsyncClient(timeout=20) as client:
+                data = await fetch_forecast(client, st.lat, st.lon)
+            _FORECAST_CACHE[st.station_id] = (now, data)
+        else:
+            data = hit[1]
+        today = (now + VN).strftime("%Y-%m-%d")
+        out = []
+        for d in data.get("daily", []):
+            if d["date"] < today or len(out) >= days:
+                continue
+            out.append({"date": f"{d['date'][8:10]}/{d['date'][5:7]}", "temp_max_c": r1(d.get("temperature_2m_max")),
+                        "temp_min_c": r1(d.get("temperature_2m_min")), "rain_mm": r1(d.get("precipitation_sum")),
+                        "rain_prob_pct": r1(d.get("precipitation_probability_max"), 0),
+                        "gust_max_kmh": r1(d.get("wind_gusts_10m_max")), "uv_max": r1(d.get("uv_index_max")),
+                        "aqi_max": r1(d.get("aqi_max"), 0)})
+        return {"station": self.station_label(st.station_id), "source": "dự báo Open-Meteo", "days": out}
 
     async def get_insight_facts(self, scope: str | None = None, topic: str | None = None,
                                 hazard_type: str | None = None) -> dict:
@@ -440,6 +498,8 @@ class ToolRegistry:
         return {"count": len(rows), "facts": [{"fact_id": r["fact_id"], "topic": r["topic"], "scope": r["scope"],
                                                "statement": r["statement"]} for r in rows]}
 
+
+_FORECAST_CACHE: dict[str, tuple[datetime, dict]] = {}
 
 SQL_CURRENT = """
 WITH w AS (

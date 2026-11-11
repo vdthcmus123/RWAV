@@ -200,12 +200,13 @@ function ByMetric({ items }: { items: AnomalyItem[] }) {
 }
 
 function EventTable({ rows, idx }: { rows: AnomalyItem[]; idx: Record<string, { name: string; province: string }> }) {
+  const openExplain = useStore((s) => s.openExplain);
   return (
     <table className="w-full text-[13px] tabular-nums">
       <thead className="sticky top-0 bg-panel text-left text-[11px] uppercase tracking-wide text-slate-500">
         <tr><th className="py-1.5 font-medium">Thời điểm</th><th className="font-medium">Điểm</th><th className="font-medium">Biến</th>
           <th className="text-right font-medium">Giá trị</th><th className="text-right font-medium">Kỳ vọng</th><th className="text-right font-medium">Độ lệch</th>
-          <th className="pl-4 font-medium">Loại</th><th className="font-medium">Detector</th></tr>
+          <th className="pl-4 font-medium">Loại</th><th className="font-medium">Detector</th><th /></tr>
       </thead>
       <tbody>
         {rows.map((a) => {
@@ -221,6 +222,10 @@ function EventTable({ rows, idx }: { rows: AnomalyItem[]; idx: Record<string, { 
               <td className="pl-4"><span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px] text-slate-300" title={TYPE_HINT[a.anomaly_type]}>{TYPE_LABEL[a.anomaly_type]}</span></td>
               <td><span className="flex gap-1">{detectorChips(a.detectors).map((c) => (
                 <span key={c.key} title={c.title} className="rounded border border-white/10 px-1 text-[10.5px] text-slate-400">{c.text}</span>))}</span></td>
+              <td className="pr-1 text-right">
+                <button onClick={(e) => { e.stopPropagation(); openExplain(a); }} title="AI giải thích vì sao điểm này bất thường"
+                  className="whitespace-nowrap rounded-md border border-sky-400/30 px-2 py-0.5 text-[11px] text-sky-300 hover:bg-sky-400/10">Vì sao?</button>
+              </td>
             </tr>
           );
         })}

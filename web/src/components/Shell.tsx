@@ -7,6 +7,7 @@ import { href, useRoute } from "../lib/router";
 import type { Source } from "../lib/types";
 import { useStore } from "../store";
 import { Icon, type IconName } from "./Icons";
+import { ExplainDrawer } from "./ExplainDrawer";
 import { Toasts } from "./Toasts";
 import { Segmented } from "./ui";
 
@@ -28,7 +29,7 @@ export const NAV: NavItem[] = [
   { path: "/forecast", label: "Dự báo", icon: "forecast", group: "Theo dõi", title: "Dự báo 7 ngày", desc: "Thời tiết và VN_AQI dự báo theo giờ (Open-Meteo, CAMS)" },
   { path: "/anomalies", label: "Bất thường", icon: "anomaly", group: "Thông minh", title: "Anomaly Explorer", desc: "Bất thường so với khí hậu nền theo vị trí – mùa – giờ (D1–D8, ensemble) và bảng đánh giá detector" },
   { path: "/alerts", label: "Cảnh báo", icon: "alert", group: "Thông minh", title: "Cảnh báo", desc: "Cảnh báo nguy hiểm theo ngưỡng chính thức, vòng đời Mở → Leo thang → Kết thúc" },
-  { path: "/analyst", label: "AI Analyst", icon: "ai", group: "Thông minh", title: "AI Analyst", desc: "Hỏi đáp tiếng Việt trên dữ liệu live, mọi con số có bằng chứng", soon: "T11" },
+  { path: "/analyst", label: "AI Analyst", icon: "ai", group: "Thông minh", title: "AI Analyst", desc: "Hỏi đáp tiếng Việt trên dữ liệu live, mọi con số có bằng chứng" },
   { path: "/replay", label: "Replay & Giả lập", icon: "replay", group: "Thông minh", title: "Replay & Simulator", desc: "Phát lại sự kiện lịch sử và bơm bất thường có nhãn", soon: "T12" },
   { path: "/system", label: "Hệ thống", icon: "system", group: "Vận hành", title: "Sức khoẻ hệ thống", desc: "Trạng thái pipeline Kafka → QC → TimescaleDB → API, luồng realtime" },
 ];
@@ -195,6 +196,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <Topbar />
         <main ref={main} className="min-h-0 flex-1 overflow-auto">{children}</main>
         <Toasts />
+        <ExplainDrawer />
       </div>
     </div>
   );

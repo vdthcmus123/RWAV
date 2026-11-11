@@ -29,40 +29,6 @@ function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   );
 }
 
-// ------------------------------------------------------------------ AI Analyst
-const QUESTIONS = ["Hôm nay nơi nào nóng bất thường nhất so với cùng kỳ?", "Chất lượng không khí Hà Nội 3 ngày qua thế nào?",
-  "So sánh lượng mưa Huế và Đà Nẵng tuần này", "Có đợt rét nào đang diễn ra ở Bắc Bộ không?", "Vì sao AQI ở Biên Hòa tăng chiều nay?"];
-export function Analyst() {
-  return (
-    <div className="grid grid-cols-1 gap-3 p-3 xl:grid-cols-[1.3fr_1fr]">
-      <Panel className="min-h-[420px]" title="Trợ lý phân tích (tiếng Việt)" subtitle="Câu trả lời sẽ kèm biểu đồ/bảng và danh sách tool đã gọi để kiểm chứng">
-        <div className="flex h-full flex-col">
-          <div className="flex-1 space-y-2">
-            <p className="text-xs text-slate-500">Câu hỏi gợi ý:</p>
-            <div className="flex flex-wrap gap-2">
-              {QUESTIONS.map((q) => <span key={q} className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-300">{q}</span>)}
-            </div>
-          </div>
-          <div className="mt-4 flex items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 text-sm text-slate-500">
-            <Icon name="ai" size={16} /> Chat sẽ bật ở tuần 11 (POST /api/ai/chat, SSE streaming)
-          </div>
-        </div>
-      </Panel>
-      <div className="space-y-3">
-        <Soon icon="ai" week="Tuần 10–11" title="Lớp AI chưa bật">
-          Nguyên tắc: số liệu đến từ DB, LLM chỉ diễn giải; tool-calling có kiểm soát (không tự viết SQL); mọi insight kèm bằng chứng; prompt có phiên bản.
-        </Soon>
-        <Panel title="Bộ tool cho LLM">
-          <ul className="space-y-1 text-[13px] text-slate-300">
-            {["get_current_conditions", "get_timeseries", "compare_to_baseline", "get_anomalies", "get_active_alerts", "get_alert_detail", "top_extremes", "find_similar_events", "get_insight_facts"]
-              .map((t) => <li key={t}><code className="text-sky-200">{t}</code></li>)}
-          </ul>
-        </Panel>
-      </div>
-    </div>
-  );
-}
-
 // ------------------------------------------------------------------ Replay & Simulator
 export function Replay() {
   const sum = useQuery({ queryKey: ["summary"], queryFn: api.summary, refetchInterval: 15_000 });

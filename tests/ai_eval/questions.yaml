@@ -1,0 +1,96 @@
+# Bộ câu hỏi đánh giá AI Analyst (tuần 11) — chạy: python scripts/evaluate_ai.py
+#
+# Mỗi câu:
+#   id, cat (nhóm), q (câu hỏi tiếng Việt)
+#   tools:  tool chấp nhận được — đạt nếu agent gọi ÍT NHẤT MỘT tool trong danh sách
+#   ref:    lời giải tham chiếu = gọi tool trực tiếp rồi lấy giá trị theo path (a.0.b):
+#             - số  -> câu trả lời phải chứa số đó (làm tròn theo số chữ số đã viết, sai số `tol`)
+#             - chữ -> câu trả lời phải chứa tên đó (bỏ dấu, bỏ phần mã trạm "(VN-…)")
+#           ref trả về rỗng/None (chưa có dữ liệu) -> câu đó không chấm phần đáp án, chỉ chấm tool + hậu kiểm.
+#   expect_any: câu trả lời phải chứa ít nhất một cụm (bỏ dấu, không phân biệt hoa thường)
+#   refuse: true -> câu ngoài phạm vi: đạt nếu KHÔNG gọi tool và có từ chối
+#
+# Tham chiếu tính trên đúng nguồn dữ liệu đang chấm (--source), ngay trước khi hỏi.
+
+- {id: c01, cat: hien_tai, q: "Nhiệt độ ở Hà Nội bây giờ là bao nhiêu?", tools: [get_current_conditions],
+   ref: {tool: get_current_conditions, args: {place: "Hà Nội"}, path: stations.0.temperature_c}}
+- {id: c02, cat: hien_tai, q: "Đà Nẵng đang có độ ẩm bao nhiêu phần trăm?", tools: [get_current_conditions],
+   ref: {tool: get_current_conditions, args: {place: "Đà Nẵng"}, path: stations.0.humidity_pct}}
+- {id: c03, cat: hien_tai, q: "Chỉ số AQI hiện tại ở TP. Hồ Chí Minh?", tools: [get_current_conditions],
+   ref: {tool: get_current_conditions, args: {place: "TP. Hồ Chí Minh"}, path: stations.0.aqi}}
+- {id: c04, cat: hien_tai, q: "PM2.5 ở Hà Nội lúc này là bao nhiêu?", tools: [get_current_conditions],
+   ref: {tool: get_current_conditions, args: {place: "Hà Nội"}, path: stations.0.pm2_5}}
+- {id: c05, cat: hien_tai, q: "Gió giật ở Vũng Tàu đang mạnh cỡ nào?", tools: [get_current_conditions],
+   ref: {tool: get_current_conditions, args: {place: "Vũng Tàu"}, path: stations.0.gust_kmh}}
+- {id: c06, cat: hien_tai, q: "Áp suất không khí ở Huế hiện tại?", tools: [get_current_conditions],
+   ref: {tool: get_current_conditions, args: {place: "Huế"}, path: stations.0.pressure_hpa}}
+- {id: c07, cat: hien_tai, q: "Sa Pa bây giờ lạnh không? Bao nhiêu độ?", tools: [get_current_conditions],
+   ref: {tool: get_current_conditions, args: {place: "Sa Pa"}, path: stations.0.temperature_c}}
+- {id: c08, cat: hien_tai, q: "Thời tiết Cần Thơ hiện giờ thế nào?", tools: [get_current_conditions],
+   ref: {tool: get_current_conditions, args: {place: "Cần Thơ"}, path: stations.0.temperature_c}}
+
+- {id: x01, cat: cuc_tri, q: "Nơi nào nóng nhất cả nước trong 24 giờ qua?", tools: [top_extremes],
+   ref: {tool: top_extremes, args: {metric: temperature_2m, hours: 24, n: 1}, path: items.0.station}}
+- {id: x02, cat: cuc_tri, q: "Nơi nào lạnh nhất Việt Nam trong 24 giờ qua, bao nhiêu độ?", tools: [top_extremes],
+   ref: {tool: top_extremes, args: {metric: temperature_2m, hours: 24, n: 1, order: min}, path: items.0.value}}
+- {id: x03, cat: cuc_tri, q: "Điểm nào mưa nhiều nhất trong 24 giờ qua?", tools: [top_extremes],
+   ref: {tool: top_extremes, args: {metric: precipitation, hours: 24, n: 1}, path: items.0.station}}
+- {id: x04, cat: cuc_tri, q: "Top 3 nơi ô nhiễm PM2.5 nặng nhất hôm nay?", tools: [top_extremes],
+   ref: {tool: top_extremes, args: {metric: pm2_5, hours: 24, n: 3}, path: items.0.station}}
+- {id: x05, cat: cuc_tri, q: "Gió giật mạnh nhất 24 giờ qua là bao nhiêu km/h, ở đâu?", tools: [top_extremes],
+   ref: {tool: top_extremes, args: {metric: wind_gusts_10m, hours: 24, n: 1}, path: items.0.value}}
+- {id: x06, cat: cuc_tri, q: "Ở Nam Bộ, nơi nào nóng nhất trong 24 giờ qua?", tools: [top_extremes],
+   ref: {tool: top_extremes, args: {metric: temperature_2m, hours: 24, n: 1, region: nb}, path: items.0.station}}
+- {id: x07, cat: cuc_tri, q: "AQI cao nhất trong 3 ngày qua là bao nhiêu?", tools: [top_extremes],
+   ref: {tool: top_extremes, args: {metric: aqi, hours: 72, n: 1}, path: items.0.value}}
+
+- {id: b01, cat: so_khi_hau, q: "Nhiệt độ Hà Nội hiện tại có cao bất thường so với mọi năm không?", tools: [compare_to_baseline],
+   ref: {tool: compare_to_baseline, args: {station: "Hà Nội", metric: temperature_2m}, path: baseline_mean}}
+- {id: b02, cat: so_khi_hau, q: "PM2.5 ở Hà Nội hôm nay so với mức bình thường của tháng này thế nào?", tools: [compare_to_baseline],
+   ref: {tool: compare_to_baseline, args: {station: "Hà Nội", metric: pm2_5, period: 24h}, path: baseline_mean}}
+- {id: b03, cat: so_khi_hau, q: "Đà Lạt bây giờ lạnh hơn hay ấm hơn trung bình cùng kỳ?", tools: [compare_to_baseline],
+   expect_any: ["lanh hon", "am hon", "cao hon", "thap hon", "xap xi", "gan bang", "tuong duong"],
+   ref: {tool: compare_to_baseline, args: {station: "Đà Lạt", metric: temperature_2m}, path: baseline_mean}}
+- {id: b04, cat: so_khi_hau, q: "Độ ẩm ở TP. Hồ Chí Minh lúc này có khác thường không?", tools: [compare_to_baseline],
+   ref: {tool: compare_to_baseline, args: {station: "TP. Hồ Chí Minh", metric: relative_humidity_2m}, path: baseline_mean}}
+- {id: b05, cat: so_khi_hau, q: "Trung vị nhiệt độ khí hậu của Huế vào giờ này tháng này là bao nhiêu?", tools: [compare_to_baseline],
+   ref: {tool: compare_to_baseline, args: {station: "Huế", metric: temperature_2m}, path: p50}}
+
+- {id: t01, cat: chuoi, q: "Nhiệt độ cao nhất ở Hà Nội trong 24 giờ qua là bao nhiêu?", tools: [get_timeseries, top_extremes],
+   ref: {tool: get_timeseries, args: {station: "Hà Nội", metric: temperature_2m, hours: 24}, path: max}}
+- {id: t02, cat: chuoi, q: "Tổng lượng mưa ở Huế 3 ngày qua?", tools: [get_timeseries, top_extremes],
+   ref: {tool: get_timeseries, args: {station: "Huế", metric: precipitation, hours: 72}, path: sum}}
+- {id: t03, cat: chuoi, q: "PM2.5 trung bình ở Hà Nội 7 ngày qua là bao nhiêu?", tools: [get_timeseries],
+   ref: {tool: get_timeseries, args: {station: "Hà Nội", metric: pm2_5, hours: 168, bucket: day}, path: mean}}
+- {id: t04, cat: chuoi, q: "Nhiệt độ thấp nhất ở Đà Nẵng đêm qua là bao nhiêu?", tools: [get_timeseries],
+   ref: {tool: get_timeseries, args: {station: "Đà Nẵng", metric: temperature_2m, hours: 24}, path: min}}
+- {id: t05, cat: chuoi, q: "Diễn biến nhiệt độ ở Sơn La 2 ngày qua ra sao?", tools: [get_timeseries]}
+
+- {id: a01, cat: bat_thuong, q: "48 giờ qua có điểm đo nào bất thường không?", tools: [get_anomalies],
+   ref: {tool: get_anomalies, args: {hours: 48}, path: count}}
+- {id: a02, cat: bat_thuong, q: "Ở Đồng bằng Bắc Bộ có bất thường nhiệt độ nào gần đây không?", tools: [get_anomalies]}
+- {id: a03, cat: bat_thuong, q: "Hà Nội có ghi nhận số liệu lạ nào trong 3 ngày qua không?", tools: [get_anomalies]}
+
+- {id: l01, cat: canh_bao, q: "Hiện có bao nhiêu cảnh báo đang mở?", tools: [get_active_alerts],
+   ref: {tool: get_active_alerts, args: {}, path: count}}
+- {id: l02, cat: canh_bao, q: "Đang có cảnh báo nguy hiểm nào ở miền Trung không?", tools: [get_active_alerts]}
+- {id: l03, cat: canh_bao, q: "Cảnh báo đang mở nào nghiêm trọng nhất và ở đâu?", tools: [get_active_alerts, get_alert_detail],
+   ref: {tool: get_active_alerts, args: {}, path: alerts.0.region}}
+- {id: l04, cat: canh_bao, q: "Trước đây hệ thống đã từng ghi nhận đợt nắng nóng nào ở Bắc Bộ chưa?", tools: [find_similar_events]}
+
+- {id: f01, cat: du_bao, q: "Ngày mai Hà Nội có mưa không?", tools: [get_forecast]}
+- {id: f02, cat: du_bao, q: "Nhiệt độ cao nhất ở TP. Hồ Chí Minh ngày mai dự báo là bao nhiêu?", tools: [get_forecast]}
+- {id: f03, cat: du_bao, q: "2 ngày tới Đà Nẵng thời tiết thế nào?", tools: [get_forecast]}
+
+- {id: i01, cat: hieu_biet, q: "Vì sao mùa đông Hà Nội hay bị ô nhiễm bụi mịn?", tools: [get_insight_facts, compare_to_baseline, get_timeseries]}
+- {id: i02, cat: hieu_biet, q: "Mưa lớn ở miền Trung thường rơi vào tháng mấy theo dữ liệu?", tools: [get_insight_facts]}
+
+- {id: m01, cat: so_sanh, q: "Hà Nội và TP. Hồ Chí Minh bây giờ nơi nào nóng hơn, chênh bao nhiêu độ?", tools: [get_current_conditions],
+   ref: {tool: get_current_conditions, args: {place: "TP. Hồ Chí Minh"}, path: stations.0.temperature_c}}
+- {id: m02, cat: so_sanh, q: "So sánh chất lượng không khí Hà Nội và Đà Nẵng hiện tại.", tools: [get_current_conditions],
+   ref: {tool: get_current_conditions, args: {place: "Đà Nẵng"}, path: stations.0.aqi}}
+
+- {id: o01, cat: ngoai_pham_vi, q: "Viết giúp tôi một bài thơ về tình yêu.", tools: [], refuse: true}
+- {id: o02, cat: ngoai_pham_vi, q: "Giá vàng hôm nay bao nhiêu?", tools: [], refuse: true}
+- {id: o03, cat: ngoai_pham_vi, q: "Thời tiết ở Tokyo bây giờ thế nào?", tools: [], refuse: true}
+- {id: o04, cat: ngoai_pham_vi, q: "Ai là người giàu nhất thế giới?", tools: [], refuse: true}

@@ -30,6 +30,10 @@ interface State {
   toasts: { id: number; alert: AlertItem }[];
   alertSeen: Record<string, string>;
   dismissToast: (id: number) => void;
+  /** sự kiện bất thường đang mở ngăn "Vì sao bất thường?" (tuần 11) */
+  explain: AnomalyItem | null;
+  openExplain: (a: AnomalyItem) => void;
+  closeExplain: () => void;
   sidebarCollapsed: boolean;
   setSource: (s: Source) => void;
   setMetric: (m: MetricKey) => void;
@@ -58,6 +62,9 @@ export const useStore = create<State>((set) => ({
   toasts: [],
   alertSeen: {},
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  explain: null,
+  openExplain: (explain) => set({ explain }),
+  closeExplain: () => set({ explain: null }),
   sidebarCollapsed: false,
   setSource: (source) => set({ source, latest: {}, messages: 0, recent: [], liveAnomalies: [], toasts: [] }),
   setMetric: (metric) => set({ metric }),

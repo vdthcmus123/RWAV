@@ -17,6 +17,7 @@ import asyncio
 import json
 import os
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -48,6 +49,11 @@ class LLM(Protocol):
 
     async def generate(self, system: str, contents: list[dict], tools: list[dict] | None = None,
                        json_mode: bool = False) -> LLMResponse: ...
+
+    def stream(self, system: str, contents: list[dict], tools: list[dict] | None = None) -> AsyncIterator[dict]:
+        """Phát {"type": "text", "text": đoạn mới} trong lúc model viết,
+        cuối cùng {"type": "final", "response": LLMResponse}."""
+        ...
 
 
 @dataclass
@@ -104,6 +110,69 @@ class GeminiClient:
                 raise LLMError(f"Gemini {r.status_code}: {_err(r)}")
             return parse_response(r.json())
         raise LLMError(f"Gemini không phản hồi: {last}")
+
+
+    async def stream(self, system: str, contents: list[dict], tools: list[dict] | None = None) -> AsyncIterator[dict]:
+        """streamGenerateContent?alt=sse: chữ về tới đâu phát tới đó; functionCall đến nguyên khối."""
+        import httpx
+
+        url = f"{self.base_url}/models/{self.model}:streamGenerateContent?alt=sse"
+        payload = self.body(system, contents, tools, False)
+        parts: list[dict] = []
+        usage: dict = {}
+        finish = ""
+        async with httpx.AsyncClient(timeout=self.timeout_s) as http:
+            async with http.stream("POST", url, json=payload, headers={"x-goog-api-key": self.api_key}) as r:
+                if r.status_code != 200:
+                    await r.aread()
+                    if r.status_code == 429:
+                        raise RateLimited(f"Gemini hết hạn mức (429): {_err(r)}")
+                    raise LLMError(f"Gemini {r.status_code}: {_err(r)}")
+                async for line in r.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    try:
+                        chunk = json.loads(line[5:].strip())
+                    except ValueError:
+                        continue
+                    new, u, fin = sse_chunk(chunk)
+                    usage = u or usage
+                    finish = fin or finish
+                    for p in new:
+                        if "text" in p and not p.get("thought") and p["text"]:
+                            yield {"type": "text", "text": p["text"]}
+                        merge_part(parts, p)
+        content = {"role": "model", "parts": parts}
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        calls = [{"name": p["functionCall"]["name"], "args": p["functionCall"].get("args") or {}}
+                 for p in parts if "functionCall" in p]
+        if not text and not calls and finish not in ("STOP", ""):
+            raise LLMError(f"Gemini dừng: {finish}")
+        yield {"type": "final", "response": LLMResponse(text, calls, content, usage, finish)}
+
+
+def sse_chunk(chunk: dict) -> tuple[list[dict], dict | None, str | None]:
+    """Một sự kiện SSE của streamGenerateContent -> (các part mới, usage nếu có, finishReason nếu có)."""
+    usage = None
+    if chunk.get("usageMetadata"):
+        u = chunk["usageMetadata"]
+        usage = {"prompt_tokens": u.get("promptTokenCount", 0), "output_tokens": u.get("candidatesTokenCount", 0),
+                 "total_tokens": u.get("totalTokenCount", 0)}
+    parts: list[dict] = []
+    finish = None
+    for c in chunk.get("candidates") or []:
+        finish = c.get("finishReason") or finish
+        parts += (c.get("content") or {}).get("parts") or []
+    return parts, usage, finish
+
+
+def merge_part(parts: list[dict], p: dict) -> None:
+    """Gộp các mẩu chữ liên tiếp (giữ nguyên phần có thoughtSignature / functionCall) để lịch sử gọn."""
+    if ("text" in p and "thoughtSignature" not in p and not p.get("thought") and parts
+            and set(parts[-1]) == {"text"}):
+        parts[-1] = {"text": parts[-1]["text"] + p["text"]}
+    else:
+        parts.append(dict(p))
 
 
 def _err(r) -> str:
@@ -182,6 +251,48 @@ def user(text: str) -> dict:
     return {"role": "user", "parts": [{"text": text}]}
 
 
+def model_text(text: str) -> dict:
+    return {"role": "model", "parts": [{"text": text}]}
+
+
+async def stream_agent(llm: LLM, system: str, contents: list[dict], registry=None,
+                       tool_names: list[str] | None = None, max_rounds: int = 4) -> AsyncIterator[dict]:
+    """Như run_agent nhưng phát sự kiện: tool_call, tool_result, text (từng đoạn), cuối cùng final."""
+    t0 = time.monotonic()
+    contents = list(contents)
+    usage: dict = {}
+    calls_done: list[dict] = []
+    requests = 0
+    text_all = ""
+    for rnd in range(max_rounds + 1):
+        allow_tools = registry is not None and rnd < max_rounds
+        decl = registry.declarations(tool_names) if allow_tools else None
+        resp: LLMResponse | None = None
+        async for ev in llm.stream(system, contents, decl):
+            if ev["type"] == "text":
+                text_all += ev["text"]
+                yield ev
+            elif ev["type"] == "final":
+                resp = ev["response"]
+        requests += 1
+        assert resp is not None
+        usage = add_usage(usage, resp.usage)
+        contents.append(resp.content)
+        if not resp.calls or registry is None:
+            break
+        parts = []
+        for call in resp.calls[:6]:
+            cid = len(calls_done)
+            yield {"type": "tool_call", "id": cid, "name": call["name"], "args": call["args"]}
+            result = await registry.call(call["name"], call["args"])
+            calls_done.append({"tool": call["name"], "args": call["args"]})
+            yield {"type": "tool_result", "id": cid, "name": call["name"], "args": call["args"], "result": result}
+            parts.append({"functionResponse": {"name": call["name"], "response": {"result": result}}})
+        contents.append({"role": "user", "parts": parts})
+    yield {"type": "final", "text": text_all, "usage": usage, "requests": requests,
+           "latency_ms": int((time.monotonic() - t0) * 1000), "tool_calls": calls_done, "contents": contents}
+
+
 # ---------------------------------------------------------------- giả lập cho test
 @dataclass
 class MockLLM:
@@ -206,3 +317,9 @@ class MockLLM:
                                {"role": "model", "parts": [part]}, {"total_tokens": 10})
         text = nxt if isinstance(nxt, str) else json.dumps(nxt, ensure_ascii=False)
         return LLMResponse(text, [], {"role": "model", "parts": [{"text": text}]}, {"total_tokens": 20})
+
+    async def stream(self, system: str, contents: list[dict], tools: list[dict] | None = None) -> AsyncIterator[dict]:
+        resp = await self.generate(system, contents, tools)
+        for i in range(0, len(resp.text), 12):
+            yield {"type": "text", "text": resp.text[i:i + 12]}
+        yield {"type": "final", "response": resp}

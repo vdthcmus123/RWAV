@@ -3,6 +3,8 @@
   Kafka `alerts` (mở / leo thang) ─► gom 60 s ─► tool truy vấn DB ─► Gemini viết thẻ ─► hậu kiểm số liệu
         ─► bảng insights ─► Redis rwav:live {"type": "insight"} ─► WebSocket ─► trang Cảnh báo
   Kafka `control` {"type": "insight.regenerate", "alert_id"} (nút "Tạo lại" trên giao diện) ─► sinh ngay.
+  Tuần 11: bản tin hằng ngày lúc BULLETIN_HOUR giờ Việt Nam (mặc định 6) cho các nguồn BULLETIN_SOURCES
+  (mặc định open_meteo); {"type": "bulletin.generate", "source"} trên `control` -> tạo ngay.
 
 Biến môi trường:
   GEMINI_API_KEY, GEMINI_MODEL (mặc định gemini-3.5-flash-lite)  — không có key -> thẻ theo mẫu
@@ -27,9 +29,10 @@ from rwav_common.logging import setup_logging
 from rwav_common.settings import get_settings
 from rwav_common.stations import load_stations
 from rwav_common.topics import Topic
+from services.ai.bulletin import generate_bulletin
 from services.ai.card import CardResult, generate_card
 from services.ai.llm import GeminiClient, LLMError, RateLimited
-from services.ai.tools import ToolRegistry
+from services.ai.tools import VN, ToolRegistry
 from services.insight_worker.scheduler import SEV_RANK, Pending, Scheduler
 
 log = logging.getLogger("insight-worker")
@@ -42,6 +45,8 @@ MAX_PER_HOUR = int(os.environ.get("INSIGHT_MAX_PER_HOUR") or 15)
 MAX_REQ_DAY = int(os.environ.get("INSIGHT_MAX_REQUESTS_PER_DAY") or 300)
 RULES_PATH = os.environ.get("HAZARD_RULES") or str(Path(__file__).resolve().parents[2] / "config" / "hazard_rules.yaml")
 CHANNEL = "rwav:live"
+BULLETIN_HOUR = int(os.environ.get("BULLETIN_HOUR") or 6)
+BULLETIN_SOURCES = [s.strip() for s in (os.environ.get("BULLETIN_SOURCES") or "open_meteo").split(",") if s.strip()]
 
 ENSURE_SCHEMA = [
     "ALTER TABLE insights ADD COLUMN IF NOT EXISTS source TEXT",
@@ -76,6 +81,8 @@ class App:
         self.pool = None
         self.redis = None
         self.counts: Counter = Counter()
+        self.bulletin_done: dict[str, str] = {}      # nguồn -> ngày (giờ VN) đã có bản tin
+        self.bulletin_requests: list[str] = []
 
     async def connect(self) -> None:
         import asyncpg
@@ -98,6 +105,10 @@ class App:
             aid, sev = str(r["alert_id"]), r["severity"] or "low"
             if SEV_RANK.get(sev, 0) > SEV_RANK.get(self.sched.done.get(aid, ""), -1):
                 self.sched.done[aid] = sev
+        rows = await self.pool.fetch(
+            "SELECT source, max(created_at) AS t FROM insights WHERE kind = 'daily_bulletin' GROUP BY 1")
+        for r in rows:
+            self.bulletin_done[r["source"]] = (r["t"].astimezone(UTC) + VN).strftime("%Y-%m-%d")
         self.redis = Redis.from_url(s.redis_url)
 
     async def produce(self, p: Pending) -> None:
@@ -146,9 +157,52 @@ class App:
         except Exception as e:  # noqa: BLE001
             log.warning("Không đẩy được lên Redis: %s", e)
 
+    async def bulletin(self, source: str) -> None:
+        now = datetime.now(UTC)
+        allowed, why_not = self.sched.llm_allowed(now)
+        reg = ToolRegistry(self.pool, self.stations, default_source=source, rules=self.rules)
+        res = await generate_bulletin(reg, self.llm if allowed else None)
+        if self.llm is not None and allowed and res.requests:
+            self.sched.record_llm(now, res.requests)
+        elif self.llm is not None and why_not:
+            res.fallback_reason = why_not
+        iid = uuid.uuid4()
+        await self.pool.execute(
+            "INSERT INTO insights (insight_id, kind, alert_id, content, evidence, model, prompt_version, source, "
+            "severity, mode, verified, meta) VALUES ($1, 'daily_bulletin', NULL, $2::jsonb, $3::jsonb, $4, $5, $6, "
+            "NULL, $7, $8, $9::jsonb)", iid, json.dumps(res.content, ensure_ascii=False),
+            json.dumps(res.evidence, ensure_ascii=False, default=str), res.model, res.prompt_version, source,
+            res.mode, res.verified, json.dumps(res.meta(), ensure_ascii=False))
+        self.bulletin_done[source] = (now + VN).strftime("%Y-%m-%d")
+        self.counts[f"bulletin:{res.mode}"] += 1
+        log.info("Bản tin %s (%s): %s%s", source, res.mode, res.content.get("headline"),
+                 f" · dự phòng: {res.fallback_reason}" if res.fallback_reason else "")
+        msg = {"type": "insight", "ts": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
+               "data": {"insight_id": str(iid), "kind": "daily_bulletin", "source": source,
+                        "title": res.content.get("title"), "mode": res.mode}}
+        try:
+            await self.redis.publish(CHANNEL, json.dumps(msg, ensure_ascii=False))
+        except Exception as e:  # noqa: BLE001
+            log.warning("Không đẩy được lên Redis: %s", e)
+
+    def bulletin_due(self, now: datetime) -> list[str]:
+        local = now + VN
+        today = local.strftime("%Y-%m-%d")
+        due = list(dict.fromkeys(self.bulletin_requests))
+        self.bulletin_requests.clear()
+        if local.hour >= BULLETIN_HOUR:
+            due += [s for s in BULLETIN_SOURCES if self.bulletin_done.get(s) != today and s not in due]
+        return due
+
     async def worker(self) -> None:
         while True:
             now = datetime.now(UTC)
+            for src in self.bulletin_due(now):
+                try:
+                    await self.bulletin(src)
+                except Exception as e:  # noqa: BLE001
+                    log.exception("Lỗi khi tạo bản tin %s: %s", src, e)
+                    self.bulletin_done[src] = (now + VN).strftime("%Y-%m-%d")   # không thử dồn dập
             for p in self.sched.due(now):
                 try:
                     await self.produce(p)
@@ -163,6 +217,9 @@ class App:
         data = json.loads(value)
         now = datetime.now(UTC)
         if topic == Topic.CONTROL:
+            if data.get("type") == "bulletin.generate":
+                self.bulletin_requests.append(data.get("source") or "open_meteo")
+                self.counts["bulletin_request"] += 1
             if data.get("type") == "insight.regenerate" and data.get("alert_id"):
                 self.sched.force(str(data["alert_id"]), data.get("source", ""), now)
                 self.counts["regenerate"] += 1
@@ -175,9 +232,11 @@ class App:
         consumer = await create_consumer([Topic.ALERTS, Topic.CONTROL], group_id=GROUP,
                                          auto_offset_reset=OFFSET_RESET)
         bg = asyncio.create_task(self.worker())
-        log.info("insight-worker chạy: LLM %s · nguồn %s · gom %ss · tối đa %d thẻ LLM/giờ, %d lượt/ngày",
+        log.info("insight-worker chạy: LLM %s · nguồn %s · gom %ss · tối đa %d thẻ LLM/giờ, %d lượt/ngày · "
+                 "bản tin %d:00 cho %s",
                  f"Gemini {self.llm.model}" if self.llm else "TẮT (chưa có GEMINI_API_KEY, dùng thẻ theo mẫu)",
-                 ",".join(sorted(SOURCES)), DEBOUNCE_S, MAX_PER_HOUR, MAX_REQ_DAY)
+                 ",".join(sorted(SOURCES)), DEBOUNCE_S, MAX_PER_HOUR, MAX_REQ_DAY, BULLETIN_HOUR,
+                 ",".join(BULLETIN_SOURCES))
         t0 = asyncio.get_running_loop().time()
         try:
             while True:

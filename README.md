@@ -17,7 +17,8 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 | **Tuần 8:** `alert-manager` (6 hazard theo `config/hazard_rules.yaml`, vòng đời mở → leo thang → kết thúc, gom theo vùng, hysteresis, cooldown) · topic `alerts` · Telegram · màn hình Cảnh báo, toast | ✅ code xong |
 | **Tuần 9:** D4 EWMA/CUSUM, D6 Half-Space Trees (online), D7 Isolation Forest · ensemble có trọng số (`config/detectors.yaml`) · bơm nhãn (offline + simulator) · bảng so sánh detector, notebook 05 | ✅ code xong |
 | **Tuần 10:** bộ 9 tool truy vấn DB cho LLM · kết nối Gemini · `insight-worker` sinh Insight Card cho cảnh báo · hậu kiểm số liệu · thẻ dự phòng không cần AI · thẻ trên trang Cảnh báo | ✅ code xong |
-| Tuần 11: bản tin hằng ngày · AI Analyst chat (SSE) · nút "Vì sao bất thường?" · bộ câu hỏi đánh giá AI | ⏭ tiếp theo |
+| **Tuần 11:** bản tin sáng 6:00 · AI Analyst chat (SSE, từng chữ) · nút "Vì sao bất thường?" · bộ 43 câu hỏi đánh giá AI | ✅ code xong |
+| Tuần 12: replayer · màn hình Replay & Giả lập · System Health | ⏭ tiếp theo |
 
 ## Yêu cầu
 
@@ -439,6 +440,45 @@ bấm "Tạo thẻ" hoặc thêm `simulator` vào `INSIGHT_SOURCES`).
 | `POST /api/alerts/{id}/insight` | yêu cầu sinh lại thẻ (gửi lệnh vào topic `control`) |
 | `GET /api/insights?source=&alert_id=&limit=` | các thẻ mới nhất |
 
+## Tuần 11: bản tin, AI Analyst, "Vì sao bất thường?", đánh giá AI
+
+```
+web ─POST /api/ai/chat──► api ─► Gemini streamGenerateContent (SSE) ⇄ 10 tool truy vấn DB ─► hậu kiểm số
+    ◄──── text/event-stream: tool_call · tool_result · text (từng đoạn) · verify · done ────┘
+insight-worker ─ 6:00 giờ VN ─► 6 tool (nóng/lạnh/mưa/PM2.5/cảnh báo/bất thường) + dự báo 3 thành phố
+               ─► Gemini viết JSON ─► hậu kiểm ─► bảng insights (kind = daily_bulletin) ─► trang Tổng quan
+```
+
+- **AI Analyst** (menu *AI Analyst*): hỏi tiếng Việt, câu trả lời hiện dần; phía trên là các "chip" tool đã gọi —
+  bấm để xem số liệu gốc (biểu đồ chuỗi, xếp hạng). Dưới câu trả lời: "✓ N con số đã đối chiếu" hoặc cảnh báo số
+  không khớp. Nhớ 8 lượt hội thoại gần nhất. Thêm tool `get_forecast` (dự báo Open-Meteo 1–3 ngày).
+  Giới hạn `AI_CHAT_MAX_PER_HOUR` câu/giờ cho cả hệ thống để không vượt hạn mức miễn phí.
+- **Vì sao bất thường?**: trang *Bất thường* → nút **Vì sao?** ở mỗi dòng, hoặc bấm tam giác ▲ trên biểu đồ ở trang
+  Địa điểm → ngăn bên phải, AI giải thích (so với khí hậu nền, diễn biến trước/sau, điểm lân cận, nguyên nhân có thể).
+- **Bản tin sáng**: insight-worker tự tạo lúc `BULLETIN_HOUR` (mặc định 6 giờ VN) cho các nguồn `BULLETIN_SOURCES`;
+  trang Tổng quan hiện một dòng tiêu điểm, bấm để mở đủ mục (nhiệt độ, mưa, không khí, cảnh báo, ngày tới, lời khuyên).
+  Chưa có bản tin → nút **Tạo bản tin**. Không có key/hết lượt → bản tin theo mẫu dựng thẳng từ số liệu.
+
+**Đánh giá AI** (`tests/ai_eval/questions.yaml`, 43 câu, 10 nhóm: hiện tại, cực trị, so khí hậu nền, chuỗi thời gian,
+bất thường, cảnh báo, dự báo, hiểu biết, so sánh, ngoài phạm vi). Mỗi câu có tool mong đợi và đáp án tham chiếu tính
+bằng cách gọi tool trực tiếp ngay lúc chấm; chấm 3 tiêu chí: **gọi đúng tool**, **câu trả lời chứa đáp án**,
+**hậu kiểm số đạt** (câu ngoài phạm vi: không gọi tool và từ chối). Kèm thời gian phản hồi và token.
+
+```powershell
+docker compose up -d --build                 # api (chat) + insight-worker (bản tin) bản mới
+python scripts/evaluate_ai.py --oracle       # kiểm tra bộ chấm và dữ liệu, không tốn lượt Gemini
+python scripts/evaluate_ai.py                # 43 câu với Gemini thật (~5–8 phút, nghỉ 5 s/câu) -> data/eval/ai_eval.json
+python scripts/evaluate_ai.py --only x01,b01 -v   # xem chi tiết vài câu
+```
+
+| Endpoint | Mô tả |
+|---|---|
+| `GET /api/ai/status` | đã bật AI chưa, model, giới hạn/giờ |
+| `POST /api/ai/chat` | `{"question", "history": [{role, content}], "source"}` → `text/event-stream` |
+| `POST /api/ai/explain` | `{"anomaly_id", "source"}` → SSE, sự kiện đầu là `question` (câu hỏi đã dựng) |
+| `GET /api/insights/bulletin/latest?source=` | bản tin mới nhất |
+| `POST /api/insights/bulletin?source=` | yêu cầu tạo bản tin ngay (lệnh `bulletin.generate` vào topic `control`) |
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |
@@ -478,7 +518,7 @@ RWAV/
 │   ├── db_sink/                 # clean.observations -> observations (COPY + upsert)
 │   ├── alert_manager/           # luật hazard + vòng đời cảnh báo -> topic alerts, Telegram (tuần 8)
 │   ├── anomaly_processor/       # D1–D4, D6–D8 + ensemble -> topic anomalies (tuần 7, 9); evaluation.py: bơm nhãn, chỉ số
-│   ├── ai/                      # tuần 10: tool cho LLM, kết nối Gemini, prompt, hậu kiểm số liệu, Insight Card
+│   ├── ai/                      # tuần 10–11: tool cho LLM, Gemini (thường + SSE), hậu kiểm, Insight Card, chat, bản tin, chấm điểm
 │   ├── insight_worker/          # tuần 10: alerts -> Insight Card -> bảng insights + WebSocket
 │   ├── api/                     # FastAPI: REST + WebSocket (cầu Kafka -> Redis)
 │   └── simulator/               # dữ liệu giả lập theo climatology; scenarios.py bơm bất thường có nhãn (tuần 9)
@@ -493,8 +533,11 @@ RWAV/
 │   ├── check_pipeline.py
 │   ├── inject_faults.py         # bơm bản ghi lỗi để kiểm chứng QC
 │   ├── evaluate_detectors.py    # tuần 9: so sánh detector trên ERA5/CAMS thật + nhãn bơm, xuất mô hình D7
-│   └── evaluate_online.py       # tuần 9: so nhãn simulator với sự kiện pipeline phát ra
-└── tests/unit/
+│   ├── evaluate_online.py       # tuần 9: so nhãn simulator với sự kiện pipeline phát ra
+│   ├── try_insight.py           # tuần 10: sinh thử Insight Card
+│   └── evaluate_ai.py           # tuần 11: chấm AI Analyst trên bộ câu hỏi
+├── tests/unit/
+└── tests/ai_eval/questions.yaml # tuần 11: 43 câu hỏi đánh giá AI
 ```
 
 ## Quy ước đã chốt

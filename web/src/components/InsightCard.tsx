@@ -1,6 +1,7 @@
 // Insight Card (tuần 10): diễn giải cảnh báo bằng lời dễ hiểu, kèm bằng chứng số liệu đã truy vấn.
 import { useEffect, useState } from "react";
 import { SEVERITY } from "../lib/alerts";
+import { summarizeTool, TOOL_LABEL } from "../lib/ai";
 import { api } from "../lib/api";
 import { fmtTime } from "../lib/metrics";
 import type { AlertDetail, Insight, InsightEvidence } from "../lib/types";
@@ -17,17 +18,6 @@ const CONF: Record<string, { label: string; color: string }> = {
   high: { label: "Độ tin cậy cao", color: "#4ade80" },
   medium: { label: "Độ tin cậy vừa", color: "#facc15" },
   low: { label: "Độ tin cậy thấp", color: "#94a3b8" },
-};
-const TOOL_LABEL: Record<string, string> = {
-  get_alert_detail: "Chi tiết cảnh báo",
-  compare_to_baseline: "So với khí hậu nền",
-  get_timeseries: "Chuỗi số liệu",
-  get_insight_facts: "Phát hiện từ dữ liệu lịch sử",
-  find_similar_events: "Cảnh báo tương tự trước đây",
-  get_current_conditions: "Số liệu hiện tại",
-  get_anomalies: "Bất thường gần đây",
-  top_extremes: "Nơi cao/thấp nhất",
-  get_active_alerts: "Cảnh báo đang mở",
 };
 
 function modelName(m: string | null): string {
@@ -132,47 +122,10 @@ function Evidence({ items, meta }: { items: InsightEvidence[]; meta: Insight }) 
           <li key={i} className="text-xs leading-snug">
             <span className="text-slate-300">{TOOL_LABEL[e.tool] ?? e.tool}</span>
             <span className="text-slate-600"> · {e.tool}({Object.entries(e.args).map(([k, v]) => `${k}=${String(v)}`).join(", ")})</span>
-            <div className="text-slate-500">{summarize(e)}</div>
+            <div className="text-slate-500">{summarizeTool(e.tool, e.result)}</div>
           </li>
         ))}
       </ul>
     </details>
   );
-}
-
-const vn = (v: unknown) => (typeof v === "number" ? v.toLocaleString("vi-VN", { maximumFractionDigits: 2 }) : String(v ?? "–"));
-
-/** Một dòng tóm tắt kết quả tool cho người đọc (không in JSON thô). */
-function summarize(e: InsightEvidence): string {
-  const r = e.result as Record<string, unknown>;
-  if (!r) return "";
-  if (r.error) return `lỗi: ${String(r.error)}`;
-  const u = (r.unit as string) ?? "";
-  switch (e.tool) {
-    case "compare_to_baseline":
-      if (r.baseline_mean === undefined) return String(r.note ?? "");
-      return `${r.period}: ${vn(r.value)} ${u} · trung bình nhiều năm ${vn(r.baseline_mean)} ${u} · chênh ${vn(r.diff)} ${u} · z = ${vn(r.z)} · ${String(r.band ?? "")}`;
-    case "get_timeseries":
-      return r.n ? `${vn(r.n)} mốc · thấp nhất ${vn(r.min)} ${u} (${r.min_time}) · cao nhất ${vn(r.max)} ${u} (${r.max_time}) · trung bình ${vn(r.mean)} ${u}` : String(r.note ?? "");
-    case "get_alert_detail":
-      return `${r.title} · ${vn(r.n_stations)} điểm · đỉnh ${vn(r.peak_value)} ${u} tại ${r.peak_station} · từ ${r.started}`;
-    case "get_insight_facts": {
-      const f = (r.facts as { fact_id: number; statement: string }[]) ?? [];
-      return f.length ? f.slice(0, 3).map((x) => `#${x.fact_id} ${x.statement}`).join(" · ") + (f.length > 3 ? ` · … (+${f.length - 3})` : "") : "không có";
-    }
-    case "find_similar_events":
-      return `${vn(r.count)} cảnh báo cùng loại (kể cả cảnh báo này)`;
-    case "top_extremes": {
-      const it = (r.items as { station: string; value: number }[]) ?? [];
-      return it.map((x) => `${x.station}: ${vn(x.value)} ${u}`).join(" · ");
-    }
-    case "get_anomalies":
-      return `${vn(r.count)} sự kiện bất thường`;
-    case "get_current_conditions": {
-      const st = (r.stations as { station: string; temperature_c?: number }[]) ?? [];
-      return st.map((x) => `${x.station}: ${vn(x.temperature_c)} °C`).join(" · ");
-    }
-    default:
-      return JSON.stringify(r).slice(0, 200);
-  }
 }

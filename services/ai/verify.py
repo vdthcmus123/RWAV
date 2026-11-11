@@ -2,7 +2,8 @@
 
 - Tách số kiểu Việt Nam ("39,2", "1.234", "-3,5") và cả kiểu Anh ("39.2") khỏi văn bản.
 - Bỏ qua: giờ (14:00), ngày (12/06, 12/06/2024), khoảng giờ (11:00–16:00), năm 1900–2100, tên riêng có số
-  (PM2.5, PM10, VN-HN-001, D7, CO2) và số nguyên ≤ 12 không kèm đơn vị đo (thường là "3 điểm", "2 ngày", tháng...).
+  (PM2.5, PM10, VN-HN-001, D7, CO2), số nguyên ≤ 12 không kèm đơn vị đo (thường là "3 điểm", tháng...) và khoảng
+  thời gian ≤ 72 ("24 giờ qua", "3 ngày").
 - Tập số hợp lệ = mọi số (kể cả trong chuỗi) của kết quả tool và ngữ cảnh. Một số trong thẻ khớp nếu bằng một số
   hợp lệ (hoặc trị tuyệt đối của nó) sau khi làm tròn tới đúng số chữ số thập phân thẻ đã viết.
 """
@@ -29,12 +30,16 @@ _SKIP_RE = re.compile("|".join(_SKIP))
 _NUM_RE = re.compile(r"(?<![\w])[-−]?\d{1,3}(?:\.\d{3})+(?:,\d+)?(?![\d])|(?<![\w])[-−]?\d+(?:[.,]\d+)?(?![\d])")
 
 
+DURATION = ("giờ", "ngày", "tuần", "tháng", "năm", "phút", "h ")
+
+
 @dataclass
 class Number:
     text: str
     value: float
     decimals: int
     unit: bool
+    duration: bool = False
 
 
 def parse_number(tok: str) -> tuple[float, int]:
@@ -59,7 +64,7 @@ def extract_numbers(text: str) -> list[Number]:
         except ValueError:
             continue
         tail = clean[m.end():m.end() + 8].strip().lower()
-        out.append(Number(tok, v, d, tail.startswith(UNITS)))
+        out.append(Number(tok, v, d, tail.startswith(UNITS), tail.startswith(DURATION)))
     return out
 
 
@@ -108,7 +113,7 @@ def verify_texts(texts: Iterable[str], allowed: set[float]) -> VerifyResult:
     checked, bad = 0, []
     for t in texts:
         for n in extract_numbers(t or ""):
-            if n.decimals == 0 and not n.unit and abs(n.value) <= 12:
+            if n.decimals == 0 and not n.unit and (abs(n.value) <= 12 or (n.duration and abs(n.value) <= 72)):
                 continue
             checked += 1
             if not matches(n, allowed):

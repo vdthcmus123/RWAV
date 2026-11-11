@@ -14,6 +14,8 @@
   GET  /api/alerts/{alert_id}            (kèm Insight Card mới nhất)
   POST /api/alerts/{alert_id}/insight    (yêu cầu sinh lại thẻ)
   GET  /api/insights
+  GET  /api/insights/bulletin/latest     POST /api/insights/bulletin   (bản tin hằng ngày, tuần 11)
+  GET  /api/ai/status   POST /api/ai/chat   POST /api/ai/explain      (AI Analyst, SSE, tuần 11)
   GET  /api/eval/detectors
   GET  /api/system/summary
   WS   /ws/live?source=open_meteo|simulator|all
@@ -28,7 +30,9 @@ import contextlib
 import json
 import logging
 import os
+import time
 import uuid
+from collections import deque
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,6 +40,8 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 
 from rwav_common.logging import setup_logging
 from rwav_common.settings import get_settings
@@ -95,7 +101,7 @@ async def lifespan(app: FastAPI):
         await app.state.pool.close()
 
 
-app = FastAPI(title="RWAV API", version="0.10.0", lifespan=lifespan,
+app = FastAPI(title="RWAV API", version="0.11.0", lifespan=lifespan,
               description="Giám sát thời tiết & chất lượng không khí thời gian thực tại Việt Nam")
 app.add_middleware(
     CORSMiddleware,
@@ -287,17 +293,39 @@ async def alert_detail(alert_id: uuid.UUID):
 @app.post("/api/alerts/{alert_id}/insight", tags=["alerts"], status_code=202)
 async def regenerate_insight(alert_id: uuid.UUID):
     """Yêu cầu insight-worker sinh lại Insight Card (gửi lệnh vào topic control)."""
-    from rwav_common.kafka import create_producer
-
     async with app.state.pool.acquire() as conn:
         row = await conn.fetchrow("SELECT source FROM alerts WHERE alert_id = $1", alert_id)
     if row is None:
         raise HTTPException(404, "Không có cảnh báo này")
+    await _control({"type": "insight.regenerate", "alert_id": str(alert_id), "source": row["source"]}, str(alert_id))
+    return {"queued": True, "alert_id": str(alert_id)}
+
+
+async def _control(msg: dict, key: str) -> None:
+    """Gửi lệnh vào topic control (insight-worker đọc)."""
+    from rwav_common.kafka import create_producer
+
     if getattr(app.state, "producer", None) is None:
         app.state.producer = await create_producer()
-    msg = {"type": "insight.regenerate", "alert_id": str(alert_id), "source": row["source"], "ts": now_iso()}
-    await app.state.producer.send_and_wait("control", json.dumps(msg).encode(), key=str(alert_id).encode())
-    return {"queued": True, "alert_id": str(alert_id)}
+    await app.state.producer.send_and_wait("control", json.dumps({**msg, "ts": now_iso()}).encode(), key=key.encode())
+
+
+@app.get("/api/insights/bulletin/latest", tags=["ai"])
+async def bulletin_latest(source: Source = "open_meteo"):
+    """Bản tin hằng ngày mới nhất của nguồn (null nếu chưa có)."""
+    try:
+        async with app.state.pool.acquire() as conn:
+            row = await conn.fetchrow(q.SQL_BULLETIN_LATEST, source)
+    except Exception:  # noqa: BLE001 — DB cũ chưa có cột
+        row = None
+    return {"source": source, "bulletin": q.insight_row_to_json(row) if row else None}
+
+
+@app.post("/api/insights/bulletin", tags=["ai"], status_code=202)
+async def bulletin_generate(source: Source = "open_meteo"):
+    """Yêu cầu insight-worker tạo bản tin ngay (không đợi 6:00)."""
+    await _control({"type": "bulletin.generate", "source": source}, f"bulletin:{source}")
+    return {"queued": True, "source": source}
 
 
 @app.get("/api/insights", tags=["alerts"])
@@ -314,6 +342,110 @@ async def insights(source: Source | None = None, alert_id: uuid.UUID | None = No
 
 DETECTORS_PATH = Path(os.environ.get("ANOMALY_DETECTORS_PATH")
                       or Path(__file__).resolve().parents[2] / "config" / "detectors.yaml")
+
+
+# ------------------------------------------------------------------ AI Analyst (tuần 11)
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=8000)
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=20)
+    source: Source = "open_meteo"
+
+
+class ExplainRequest(BaseModel):
+    anomaly_id: uuid.UUID
+    source: Source | None = None
+
+
+_AI_CALLS: deque = deque()
+AI_MAX_PER_HOUR = int(os.environ.get("AI_CHAT_MAX_PER_HOUR") or 60)
+
+
+def _ai_guard():
+    from services.ai.llm import GeminiClient
+
+    llm = GeminiClient.from_env()
+    if llm is None:
+        raise HTTPException(503, "Chưa cấu hình GEMINI_API_KEY cho API (thêm vào .env rồi docker compose up -d api)")
+    now = time.monotonic()
+    while _AI_CALLS and _AI_CALLS[0] < now - 3600:
+        _AI_CALLS.popleft()
+    if len(_AI_CALLS) >= AI_MAX_PER_HOUR:
+        raise HTTPException(429, f"Đã dùng {AI_MAX_PER_HOUR} câu hỏi trong 1 giờ qua (AI_CHAT_MAX_PER_HOUR)")
+    _AI_CALLS.append(now)
+    return llm
+
+
+def _registry(source: str):
+    import yaml
+
+    from rwav_common.stations import load_stations
+    from services.ai.tools import ToolRegistry
+
+    if not hasattr(app.state, "ai_stations"):
+        app.state.ai_stations = load_stations()
+        try:
+            app.state.ai_rules = yaml.safe_load(RULES_PATH.read_text(encoding="utf-8"))
+        except OSError:
+            app.state.ai_rules = {}
+    return ToolRegistry(app.state.pool, app.state.ai_stations, default_source=source, rules=app.state.ai_rules)
+
+
+def _sse(events):
+    async def gen():
+        try:
+            async for ev in events:
+                yield f"data: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
+        except Exception as e:  # noqa: BLE001 — lỗi giữa chừng vẫn báo cho giao diện
+            log.exception("Lỗi AI chat")
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e)}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/ai/status", tags=["ai"])
+async def ai_status():
+    """AI có bật không (có GEMINI_API_KEY) và model đang dùng."""
+    from services.ai.llm import GeminiClient
+
+    llm = GeminiClient.from_env()
+    return {"enabled": llm is not None, "model": llm.model if llm else None, "max_per_hour": AI_MAX_PER_HOUR}
+
+
+@app.post("/api/ai/chat", tags=["ai"])
+async def ai_chat(req: ChatRequest):
+    """Hỏi đáp với AI Analyst. Trả về luồng SSE: tool_call, tool_result, text, verify, done, error."""
+    from services.ai.chat import chat_events
+
+    llm = _ai_guard()
+    reg = _registry(req.source)
+    return _sse(chat_events(llm, reg, [t.model_dump() for t in req.history], req.question))
+
+
+@app.post("/api/ai/explain", tags=["ai"])
+async def ai_explain(req: ExplainRequest):
+    """Nút "Vì sao bất thường?": AI giải thích một sự kiện bất thường (luồng SSE như /api/ai/chat)."""
+    from services.ai.chat import chat_events, explain_question
+
+    async with app.state.pool.acquire() as conn:
+        an = await conn.fetchrow("SELECT * FROM anomaly_events WHERE anomaly_id = $1", req.anomaly_id)
+    if an is None:
+        raise HTTPException(404, "Không có sự kiện bất thường này")
+    llm = _ai_guard()
+    reg = _registry(req.source or an["source"])
+    question = explain_question(dict(an), reg.station_label(an["station_id"]))
+
+    async def events():
+        yield {"type": "question", "text": question}
+        async for ev in chat_events(llm, reg, [], question):
+            yield ev
+
+    return _sse(events())
 
 
 @app.get("/api/eval/detectors", tags=["anomalies"])
