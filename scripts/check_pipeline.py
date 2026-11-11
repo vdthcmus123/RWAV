@@ -7,6 +7,7 @@ In ra theo từng nguồn (open_meteo, simulator, ...):
 và vài dòng từ continuous aggregate obs_hourly để chắc tổng hợp theo giờ hoạt động.
 Tuần 7: thêm thống kê bảng anomaly_events (theo nguồn, biến, loại) và số ô climatology đang có.
 Tuần 8: thêm số cảnh báo theo nguồn và trạng thái.
+Tuần 10: thêm số Insight Card (AI / theo mẫu, khớp số liệu).
 
   python scripts/check_pipeline.py            # 3 giờ gần nhất
   python scripts/check_pipeline.py --hours 24
@@ -101,6 +102,19 @@ async def main(hours: int) -> int:
         print(f"cảnh báo (đang mở + kết thúc trong {hours} giờ): " + ("chưa có" if not al else ""))
         for a in al:
             print(f"   {a['source']:<10} {a['status']:<10} {a['n']:>3} · {a['kinds']}")
+        try:
+            ins = await conn.fetch(
+                """SELECT source, coalesce(mode, '?') AS mode, count(*) AS n,
+                          count(*) FILTER (WHERE verified) AS ok, max(created_at) AS last
+                   FROM insights WHERE kind = 'alert_card' AND created_at > now() - make_interval(hours => $1)
+                   GROUP BY 1, 2 ORDER BY 1, 2""", hours)
+        except Exception:  # noqa: BLE001 — DB cũ chưa có cột mới
+            ins = []
+        print(f"insight card ({hours} giờ): " + ("chưa có" if not ins else ""))
+        for r in ins:
+            mode = "AI" if r["mode"] == "llm" else "theo mẫu" if r["mode"] == "template" else r["mode"]
+            print(f"   {r['source'] or '?':<10} {mode:<9} {r['n']:>3} thẻ · {r['ok']} khớp số liệu · "
+                  f"mới nhất {r['last']:%H:%M %d/%m} UTC")
         ok = any(r["stations"] == n_st for r in rows)
         print("\n✔ Pipeline có dữ liệu cho đủ trạm." if ok else "\n⚠ Chưa nguồn nào đủ trạm (có thể vừa khởi động).")
         return 0

@@ -200,6 +200,23 @@ services:
     volumes:
       - ./config:/app/config:ro               # sửa hazard_rules.yaml rồi: docker compose restart alert-manager api
 
+  # Tuần 10: Insight Card cho cảnh báo (Gemini; không có GEMINI_API_KEY thì sinh thẻ theo mẫu)
+  insight-worker:
+    <<: [*restart, *app]
+    container_name: rwav-insight-worker
+    command: ["python", "-m", "services.insight_worker"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: insight-worker
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      INSIGHT_SOURCES: ${INSIGHT_SOURCES:-open_meteo,replay}
+      INSIGHT_DEBOUNCE_S: ${INSIGHT_DEBOUNCE_S:-60}
+      INSIGHT_MAX_PER_HOUR: ${INSIGHT_MAX_PER_HOUR:-15}
+      INSIGHT_MAX_REQUESTS_PER_DAY: ${INSIGHT_MAX_REQUESTS_PER_DAY:-300}
+    volumes:
+      - ./config:/app/config:ro
+
   api:
     <<: [*restart, *app]
     container_name: rwav-api

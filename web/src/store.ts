@@ -77,6 +77,11 @@ export const useStore = create<State>((set) => ({
           : s.toasts;
         return { alertTick: s.alertTick + 1, toasts, alertSeen: { ...s.alertSeen, [a.alert_id]: sig }, lastMessageAt: Date.now() };
       }
+      if (msg.type === "insight") {
+        // thẻ mới cho một cảnh báo -> trang Cảnh báo tải lại chi tiết
+        if (msg.data.source && msg.data.source !== s.source) return {};
+        return { alertTick: s.alertTick + 1, lastMessageAt: Date.now() };
+      }
       if (msg.type === "anomaly") {
         const a = msg.data as unknown as AnomalyItem;
         if (a.source && a.source !== s.source) return {};

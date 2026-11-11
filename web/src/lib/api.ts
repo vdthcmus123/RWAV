@@ -35,6 +35,11 @@ export const api = {
   alerts: (source: string, status: "active" | "resolved" | "all" = "all", hours = 168) =>
     getJSON<{ source: string; items: AlertItem[] }>(`/api/alerts?source=${source}&status=${status}&hours=${hours}`),
   alert: (id: string) => getJSON<AlertDetail>(`/api/alerts/${id}`),
+  regenerateInsight: async (id: string) => {
+    const r = await fetch(`/api/alerts/${id}/insight`, { method: "POST" });
+    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+    return (await r.json()) as { queued: boolean };
+  },
   alertRules: () => getJSON<HazardRules>("/api/alerts/rules"),
   anomalyHeatmap: (source: string, hours = 72) => getJSON<AnomalyHeatmap>(`/api/anomalies/heatmap?source=${source}&hours=${hours}`),
   anomalySummary: (source: string, hours = 24) => getJSON<AnomalySummary>(`/api/anomalies/summary?source=${source}&hours=${hours}`),

@@ -16,7 +16,8 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 | **Tuần 7:** `anomaly-processor` (D1 ngưỡng, D2 z-score, D3 percentile, D8 kéo dài) · topic `anomalies` · `anomaly_events` · Anomaly Explorer + đánh dấu trên biểu đồ | ✅ code xong |
 | **Tuần 8:** `alert-manager` (6 hazard theo `config/hazard_rules.yaml`, vòng đời mở → leo thang → kết thúc, gom theo vùng, hysteresis, cooldown) · topic `alerts` · Telegram · màn hình Cảnh báo, toast | ✅ code xong |
 | **Tuần 9:** D4 EWMA/CUSUM, D6 Half-Space Trees (online), D7 Isolation Forest · ensemble có trọng số (`config/detectors.yaml`) · bơm nhãn (offline + simulator) · bảng so sánh detector, notebook 05 | ✅ code xong |
-| Tuần 10: bộ tool cho LLM · `insight-worker` sinh Insight Card cho cảnh báo | ⏭ tiếp theo |
+| **Tuần 10:** bộ 9 tool truy vấn DB cho LLM · kết nối Gemini · `insight-worker` sinh Insight Card cho cảnh báo · hậu kiểm số liệu · thẻ dự phòng không cần AI · thẻ trên trang Cảnh báo | ✅ code xong |
+| Tuần 11: bản tin hằng ngày · AI Analyst chat (SSE) · nút "Vì sao bất thường?" · bộ câu hỏi đánh giá AI | ⏭ tiếp theo |
 
 ## Yêu cầu
 
@@ -391,6 +392,53 @@ Trang **Bất thường → Đánh giá detector** hiện bảng so sánh (test/
 |---|---|
 | `GET /api/eval/detectors` | Lượt đánh giá offline mới nhất (validation + test), lượt online mới nhất, cấu hình đang dùng |
 
+## Tuần 10: Insight Card (AI diễn giải cảnh báo)
+
+```
+alerts (mở / leo thang) ─► insight-worker ─► gom 60 s ─► tool truy vấn DB ─► Gemini viết thẻ ─► hậu kiểm số liệu
+control (nút "Tạo lại") ─┘                                                                      │ sai số / hết lượt / không có key
+                                                         bảng insights ◄─ thẻ ◄─────────────────┴─► thẻ theo mẫu
+                                                         Redis rwav:live {"type": "insight"} ─► trang Cảnh báo
+```
+
+**Nguyên tắc (mục 10.1):** số liệu đến từ DB, LLM chỉ diễn giải; LLM không viết SQL mà gọi 9 tool có kiểm soát
+(`services/ai/tools.py`: `get_current_conditions`, `get_timeseries`, `compare_to_baseline`, `get_anomalies`,
+`get_active_alerts`, `get_alert_detail`, `top_extremes`, `find_similar_events`, `get_insight_facts`); mọi lần gọi tool
+được lưu làm **bằng chứng**; prompt có phiên bản (`insight-card/v1`, `services/ai/prompts.py`).
+
+**Sinh một thẻ:** insight-worker tự gọi trước 5 tool (chi tiết cảnh báo, so với khí hậu nền, chuỗi 72 giờ, phát hiện EDA,
+cảnh báo tương tự) rồi gửi cho Gemini; Gemini có thể gọi thêm tool (tối đa 2 vòng) và trả JSON gồm *chuyện gì đang xảy
+ra · so với mọi năm · vì sao · ảnh hưởng · nên làm gì · độ tin cậy*. **Hậu kiểm:** mọi con số trong thẻ phải có trong
+kết quả tool (cho phép làm tròn); sai thì yêu cầu viết lại 1 lần, vẫn sai thì dùng **thẻ theo mẫu** dựng thẳng từ số liệu
+(luôn đúng số). Không có `GEMINI_API_KEY`, Gemini báo hết lượt, hoặc vượt giới hạn tự đặt (15 thẻ/giờ, 300 lượt gọi/ngày)
+cũng dùng thẻ theo mẫu — hệ thống không bao giờ thiếu thẻ vì AI. Mỗi cảnh báo có một thẻ cho mỗi mức (leo thang → thẻ mới).
+
+**Bật Gemini (miễn phí):** tạo key tại https://aistudio.google.com/apikey rồi thêm vào `.env`:
+```
+GEMINI_API_KEY=AIza...
+GEMINI_MODEL=gemini-3.5-flash-lite
+```
+Flash-Lite có hạn mức miễn phí theo ngày cao hơn; `gemini-3.8-flash` viết tốt hơn nhưng ít lượt miễn phí hơn (xem hạn mức
+hiện hành của project trong AI Studio). Rồi `docker compose up -d insight-worker`.
+
+**Chạy thử:**
+```powershell
+python scripts/load_insight_facts.py                 # nạp phát hiện EDA (nếu chưa) để thẻ có phần "vì sao"
+docker compose up -d --build                         # thêm insight-worker
+python scripts/try_insight.py                        # sinh thử 1 thẻ cho cảnh báo mới nhất, in thẻ + hậu kiểm + bằng chứng
+python scripts/inject_hazards.py                     # tạo cảnh báo nguồn "Phát lại" -> ~1 phút sau có thẻ
+docker compose logs insight-worker --tail 20
+```
+Trên web: **Cảnh báo** → chọn cảnh báo → khối **Insight Card** (độ tin cậy, "✓ Số liệu đã đối chiếu", bằng chứng gập lại,
+nút **Tạo lại**). Thẻ mới đến qua WebSocket nên trang tự cập nhật. Nguồn giả lập mặc định không tự sinh thẻ (đỡ tốn lượt;
+bấm "Tạo thẻ" hoặc thêm `simulator` vào `INSIGHT_SOURCES`).
+
+| Endpoint | Mô tả |
+|---|---|
+| `GET /api/alerts/{id}` | thêm trường `insight` (thẻ mới nhất + bằng chứng) |
+| `POST /api/alerts/{id}/insight` | yêu cầu sinh lại thẻ (gửi lệnh vào topic `control`) |
+| `GET /api/insights?source=&alert_id=&limit=` | các thẻ mới nhất |
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |
@@ -430,6 +478,8 @@ RWAV/
 │   ├── db_sink/                 # clean.observations -> observations (COPY + upsert)
 │   ├── alert_manager/           # luật hazard + vòng đời cảnh báo -> topic alerts, Telegram (tuần 8)
 │   ├── anomaly_processor/       # D1–D4, D6–D8 + ensemble -> topic anomalies (tuần 7, 9); evaluation.py: bơm nhãn, chỉ số
+│   ├── ai/                      # tuần 10: tool cho LLM, kết nối Gemini, prompt, hậu kiểm số liệu, Insight Card
+│   ├── insight_worker/          # tuần 10: alerts -> Insight Card -> bảng insights + WebSocket
 │   ├── api/                     # FastAPI: REST + WebSocket (cầu Kafka -> Redis)
 │   └── simulator/               # dữ liệu giả lập theo climatology; scenarios.py bơm bất thường có nhãn (tuần 9)
 ├── web/                         # React + MapLibre (npm run dev -> http://localhost:5173)

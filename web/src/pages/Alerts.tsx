@@ -1,6 +1,7 @@
-// Cảnh báo (tuần 8): danh sách theo trạng thái, timeline vòng đời, điểm bị ảnh hưởng, ngưỡng đang áp dụng.
+// Cảnh báo (tuần 8, 10): danh sách theo trạng thái, Insight Card, điểm bị ảnh hưởng, vòng đời, ngưỡng đang áp dụng.
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { InsightCard } from "../components/InsightCard";
 import { MiniMap } from "../components/MiniMap";
 import { Empty, ErrorBox, Kpi, Panel, Segmented, Skeleton } from "../components/ui";
 import { durationText, HazardIcon, SEVERITY, STATUS } from "../lib/alerts";
@@ -131,6 +132,8 @@ function AlertDetailView({ id }: { id: string }) {
         </div>
       </Panel>
 
+      <InsightCard alert={a} />
+
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_260px]">
         <Panel title="Điểm bị ảnh hưởng" subtitle={metricKey ? "Giá trị hiện tại của biến xét ngưỡng · bấm để mở điểm" : `Hazard theo ${rule?.input === "temp_mean_24h" ? "nhiệt độ trung bình 24 giờ" : rule?.input === "precip_sum_24h" ? "tổng mưa 24 giờ" : "sự kiện bất thường"} (tính ở alert-manager)`}
           bodyClass="max-h-[300px] overflow-auto">
@@ -157,7 +160,7 @@ function AlertDetailView({ id }: { id: string }) {
         </Panel>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_1fr]">
+      <div className="grid grid-cols-1 gap-3">
         <Panel title="Vòng đời" subtitle="Mở → Leo thang (mức tăng / lan rộng) → Kết thúc (hết ngưỡng liên tục ≥ thời gian giữ)">
           <ol className="relative ml-2 border-l border-white/10 pl-5">
             {a.history.map((h, i) => {
@@ -175,12 +178,6 @@ function AlertDetailView({ id }: { id: string }) {
             })}
             {!a.history.length && <li className="text-sm text-slate-500">Chưa có lịch sử (db-sink chưa ghi).</li>}
           </ol>
-        </Panel>
-        <Panel title="Insight Card" subtitle="Diễn giải bằng AI kèm bằng chứng số liệu — tuần 10">
-          <div className="space-y-2 text-sm text-slate-400">
-            <p>insight-worker sẽ nhận cảnh báo này từ topic <code className="text-slate-300">alerts</code>, lấy số liệu hiện tại, độ lệch so với khí hậu nền, lịch sử 72 giờ và sự kiện tương tự, rồi sinh thẻ gồm: chuyện gì đang xảy ra, bối cảnh, vì sao, tác động và khuyến nghị.</p>
-            <p className="text-xs text-slate-500">Mọi con số trong thẻ sẽ được hậu kiểm với kết quả truy vấn DB.</p>
-          </div>
         </Panel>
       </div>
     </>

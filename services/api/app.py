@@ -11,7 +11,9 @@
   GET  /api/anomalies/summary?source=&hours=24
   GET  /api/alerts?source=&status=active|resolved|all&hours=168&region=
   GET  /api/alerts/rules
-  GET  /api/alerts/{alert_id}
+  GET  /api/alerts/{alert_id}            (kèm Insight Card mới nhất)
+  POST /api/alerts/{alert_id}/insight    (yêu cầu sinh lại thẻ)
+  GET  /api/insights
   GET  /api/eval/detectors
   GET  /api/system/summary
   WS   /ws/live?source=open_meteo|simulator|all
@@ -85,12 +87,15 @@ async def lifespan(app: FastAPI):
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await bridge
         await app.state.hub.stop()
+        if getattr(app.state, "producer", None) is not None:
+            with contextlib.suppress(Exception):
+                await app.state.producer.stop()
         await app.state.http.aclose()
         await app.state.redis.aclose()
         await app.state.pool.close()
 
 
-app = FastAPI(title="RWAV API", version="0.9.0", lifespan=lifespan,
+app = FastAPI(title="RWAV API", version="0.10.0", lifespan=lifespan,
               description="Giám sát thời tiết & chất lượng không khí thời gian thực tại Việt Nam")
 app.add_middleware(
     CORSMiddleware,
@@ -271,7 +276,40 @@ async def alert_detail(alert_id: uuid.UUID):
         if row is None:
             raise HTTPException(404, "Không có cảnh báo này")
         hist = await conn.fetch(q.SQL_ALERT_HISTORY, alert_id)
-    return {**q.alert_row_to_json(row), "history": [q.history_row_to_json(h) for h in hist]}
+        try:
+            ins = await conn.fetchrow(q.SQL_INSIGHT_LATEST, alert_id)
+        except Exception:  # noqa: BLE001 — DB cũ chưa có bảng/cột insights
+            ins = None
+    return {**q.alert_row_to_json(row), "history": [q.history_row_to_json(h) for h in hist],
+            "insight": q.insight_row_to_json(ins) if ins else None}
+
+
+@app.post("/api/alerts/{alert_id}/insight", tags=["alerts"], status_code=202)
+async def regenerate_insight(alert_id: uuid.UUID):
+    """Yêu cầu insight-worker sinh lại Insight Card (gửi lệnh vào topic control)."""
+    from rwav_common.kafka import create_producer
+
+    async with app.state.pool.acquire() as conn:
+        row = await conn.fetchrow("SELECT source FROM alerts WHERE alert_id = $1", alert_id)
+    if row is None:
+        raise HTTPException(404, "Không có cảnh báo này")
+    if getattr(app.state, "producer", None) is None:
+        app.state.producer = await create_producer()
+    msg = {"type": "insight.regenerate", "alert_id": str(alert_id), "source": row["source"], "ts": now_iso()}
+    await app.state.producer.send_and_wait("control", json.dumps(msg).encode(), key=str(alert_id).encode())
+    return {"queued": True, "alert_id": str(alert_id)}
+
+
+@app.get("/api/insights", tags=["alerts"])
+async def insights(source: Source | None = None, alert_id: uuid.UUID | None = None,
+                   limit: int = Query(20, ge=1, le=200)):
+    """Insight Card mới nhất (lọc theo nguồn hoặc cảnh báo)."""
+    try:
+        async with app.state.pool.acquire() as conn:
+            rows = await conn.fetch(q.SQL_INSIGHTS, source, alert_id, limit)
+    except Exception:  # noqa: BLE001
+        return {"items": []}
+    return {"items": [q.insight_row_to_json(r, with_evidence=False) for r in rows]}
 
 
 DETECTORS_PATH = Path(os.environ.get("ANOMALY_DETECTORS_PATH")

@@ -6,6 +6,7 @@ Quy ước tên biến ở API = tên chuẩn của hệ thống (theo Open-Mete
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any
 
@@ -274,3 +275,41 @@ SQL_EVAL_ONLINE = """
 SELECT run_id, created_at, detector, label, metrics::text AS metrics, meta::text AS meta
 FROM detector_evaluations WHERE split = 'online' ORDER BY created_at DESC LIMIT 1
 """
+
+
+# ------------------------------------------------------------------ Insight Card (tuần 10)
+SQL_INSIGHT_LATEST = """SELECT * FROM insights WHERE alert_id = $1 AND kind = 'alert_card'
+                        ORDER BY created_at DESC LIMIT 1"""
+SQL_INSIGHTS = """SELECT i.*, a.title AS alert_title_now, a.status AS alert_status_now FROM insights i
+                  LEFT JOIN alerts a USING (alert_id)
+                  WHERE i.kind = 'alert_card' AND ($1::text IS NULL OR i.source = $1)
+                    AND ($2::uuid IS NULL OR i.alert_id = $2)
+                  ORDER BY i.created_at DESC LIMIT $3"""
+
+
+def _js(v: Any) -> Any:
+    if v is None or isinstance(v, (dict, list)):
+        return v
+    try:
+        return json.loads(v)
+    except (TypeError, ValueError):
+        return v
+
+
+def insight_row_to_json(r: Any, with_evidence: bool = True) -> dict:
+    keys = set(r.keys())
+    out = {"insight_id": str(r["insight_id"]), "alert_id": str(r["alert_id"]) if r["alert_id"] else None,
+           "created_at": _iso(r["created_at"]), "content": _js(r["content"]) or {}, "model": r["model"],
+           "prompt_version": r["prompt_version"],
+           "source": r["source"] if "source" in keys else None,
+           "severity": r["severity"] if "severity" in keys else None,
+           "mode": r["mode"] if "mode" in keys else None,
+           "verified": r["verified"] if "verified" in keys else None,
+           "meta": _js(r["meta"]) if "meta" in keys else None}
+    if with_evidence:
+        ev = _js(r["evidence"]) or []
+        for e in ev:                       # chuỗi điểm dài chỉ cần cho LLM, giao diện không hiển thị
+            if isinstance(e.get("result"), dict):
+                e["result"].pop("points", None)
+        out["evidence"] = ev
+    return out

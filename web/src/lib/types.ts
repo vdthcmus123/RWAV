@@ -120,7 +120,7 @@ export interface HealthResponse {
 }
 
 export interface LiveMessage {
-  type: "observation" | "system" | "anomaly" | "alert";
+  type: "observation" | "system" | "anomaly" | "alert" | "insight";
   ts: string;
   data: {
     station_id?: string;
@@ -246,6 +246,43 @@ export interface AlertHistory {
 
 export interface AlertDetail extends AlertItem {
   history: AlertHistory[];
+  insight?: Insight | null;
+}
+
+// ---- Insight Card (tuần 10)
+export interface InsightContent {
+  title: string;
+  what: string;
+  context: string;
+  why: string;
+  impact: string;
+  recommendation: string;
+  confidence: "low" | "medium" | "high";
+  fact_ids: number[];
+  alert_title?: string;
+  alert_status?: AlertStatus;
+}
+
+export interface InsightEvidence {
+  tool: string;
+  args: Record<string, unknown>;
+  result: Record<string, unknown>;
+}
+
+export interface Insight {
+  insight_id: string;
+  alert_id: string | null;
+  created_at: string;
+  content: InsightContent;
+  model: string | null;
+  prompt_version: string | null;
+  source: string | null;
+  severity: Severity | null;
+  mode: "llm" | "template" | null;
+  verified: boolean | null;
+  meta: { fallback_reason?: string | null; issues?: string[]; requests?: number; latency_ms?: number;
+    usage?: { total_tokens?: number } } | null;
+  evidence?: InsightEvidence[];
 }
 
 export interface HazardRuleCfg {
