@@ -54,6 +54,7 @@ DATA_DIR = Path(os.environ.get("RWAV_DATA_DIR") or REPO / "data") / "history"
 
 # Hạn mức an toàn, thấp hơn mức công bố (600/phút, 5.000/giờ, 10.000/ngày); chừa phần cho ingestor
 DEFAULT_LIMITS = {"minute": 500.0, "hour": 4500.0, "day": 8000.0}  # + ingestor 1.800 < 10.000
+TIMEOUT_S = float(os.environ.get("BACKFILL_TIMEOUT_S") or 90)       # một năm ERA5 thường trả về trong 2–20 giây
 
 
 @dataclass(frozen=True)
@@ -141,7 +142,7 @@ def update_grid_meta(dataset: str, station_id: str, point) -> None:
 def default_fetch() -> Callable[[str, dict], tuple[int, object]]:
     import httpx
 
-    client = httpx.Client(timeout=httpx.Timeout(180.0, connect=20.0),
+    client = httpx.Client(timeout=httpx.Timeout(TIMEOUT_S, connect=20.0),
                           headers={"User-Agent": "RWAV-student-project/0.1"})
 
     def fetch(url: str, params: dict) -> tuple[int, object]:
@@ -163,6 +164,8 @@ def run_task(task: Task, fetch, limiter: WeightedRateLimiter, log: Callable[[str
     while True:
         attempt += 1
         limiter.acquire(task.weight)
+        log(f"   → {task.label} (lần {attempt}) đang tải…")
+        t_req = time.time()
         try:
             status, body = fetch(url, params)
             raise_for_response(status, body)
@@ -183,8 +186,11 @@ def run_task(task: Task, fetch, limiter: WeightedRateLimiter, log: Callable[[str
             raise
         except Exception as e:  # lỗi mạng
             if attempt < 5:
-                wait = 2 ** attempt + random.random()
-                log(f"   {type(e).__name__}: {e} — thử lại sau {wait:.0f}s")
+                slow = time.time() - t_req >= TIMEOUT_S - 5
+                # máy chủ không trả lời hết thời gian chờ: thường do đang quá tải / chạm hạn mức giờ -> nghỉ lâu hơn
+                wait = (5 * 60 * attempt if slow else 2 ** attempt) + random.random()
+                log(f"   {type(e).__name__}: {e or 'quá thời gian chờ'} sau {time.time() - t_req:.0f}s — "
+                    f"thử lại sau {wait / 60:.1f} phút" + (" (máy chủ Open-Meteo không phản hồi)" if slow else ""))
                 time.sleep(wait)
                 continue
             raise

@@ -55,7 +55,7 @@ from services.api.live import LiveHub, kafka_to_redis, now_iso
 from services.api.monitor import monitor_loop
 
 log = logging.getLogger("api")
-Source = Literal["open_meteo", "simulator", "replay", "aqicn", "openaq"]
+Source = Literal["open_meteo", "simulator", "replay", "aqicn", "openaq", "loadtest"]
 Metric = Literal["temperature_2m", "relative_humidity_2m", "precipitation", "wind_speed_10m", "wind_gusts_10m",
                  "wind_direction_10m", "surface_pressure", "pm2_5", "pm10", "aqi"]
 CACHE_TTL_S = int(os.environ.get("API_CACHE_TTL_S") or 30)
@@ -197,7 +197,7 @@ async def national_hourly(source: Source = "open_meteo", hours: int = Query(48, 
             rows = await conn.fetch(q.SQL_NATIONAL_HOURLY, source, hours)
         return {"source": source, "hours": hours, "points": [q.national_row_to_json(r) for r in rows]}
 
-    return await cached(f"api:national:{source}:{hours}", 120, load)
+    return await cached(f"api:national:{source}:{hours}", 15 if source == "replay" else 120, load)
 
 
 @app.get("/api/stations/{station_id}/forecast", tags=["forecast"])
@@ -251,12 +251,16 @@ async def anomalies_heatmap(source: Source = "open_meteo", hours: int = Query(72
 
 @app.get("/api/anomalies/summary", tags=["anomalies"])
 async def anomalies_summary(source: Source = "open_meteo", hours: int = Query(24, ge=1, le=24 * 31)):
-    async with app.state.pool.acquire() as conn:
-        rows = await conn.fetch(q.SQL_ANOMALY_SUMMARY, source, hours)
-    return {"source": source, "hours": hours,
-            "groups": [{"metric": r["metric"], "anomaly_type": r["anomaly_type"], "n": r["n"],
-                        "stations": r["stations"],
-                        "max_score": round(float(r["max_score"] or 0), 2)} for r in rows]}
+    """Đếm bất thường theo biến × loại (thanh bên gọi mỗi phút ở mọi trang -> cache 20 giây)."""
+    async def load():
+        async with app.state.pool.acquire() as conn:
+            rows = await conn.fetch(q.SQL_ANOMALY_SUMMARY, source, hours)
+        return {"source": source, "hours": hours,
+                "groups": [{"metric": r["metric"], "anomaly_type": r["anomaly_type"], "n": r["n"],
+                            "stations": r["stations"],
+                            "max_score": round(float(r["max_score"] or 0), 2)} for r in rows]}
+
+    return await cached(f"api:anomaly-summary:{source}:{hours}", 20, load)
 
 
 RULES_PATH = Path(os.environ.get("HAZARD_RULES")
@@ -505,10 +509,13 @@ async def detector_evaluation():
 
 @app.get("/api/system/summary", tags=["system"])
 async def summary():
-    async with app.state.pool.acquire() as conn:
-        rows = await conn.fetch(q.SQL_SUMMARY)
+    async def load():
+        async with app.state.pool.acquire() as conn:
+            rows = await conn.fetch(q.SQL_SUMMARY)
+        return [{**dict(r), "latest": q._iso(r["latest"])} for r in rows]
+
     return {"generated_at": now_iso(), "ws_clients": len(app.state.hub.clients),
-            "sources": [{**dict(r), "latest": q._iso(r["latest"])} for r in rows]}
+            "sources": await cached("api:summary", 10, load)}
 
 
 SQL_HEALTH_DB = """
@@ -525,10 +532,13 @@ SELECT
 
 
 async def _health_db() -> dict:
-    try:
+    async def load():
         async with app.state.pool.acquire() as conn:
             r = await conn.fetchrow(SQL_HEALTH_DB)
         return {k: json.loads(r[k]) if isinstance(r[k], str) else (r[k] or {}) for k in r.keys()}
+
+    try:
+        return await cached("api:health-db", 10, load)
     except Exception as e:  # noqa: BLE001
         log.debug("Không đọc được số liệu DB cho giám sát: %s", e)
         return {}

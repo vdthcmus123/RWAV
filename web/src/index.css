@@ -81,3 +81,22 @@ select optgroup {
 .maplibregl-ctrl-attrib {
   font-size: 10px;
 }
+
+/* Tuần 13: chuyển trang nhẹ nhàng; tắt khi người dùng chọn giảm chuyển động */
+@keyframes rwav-page-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+.rwav-page {
+  animation: rwav-page-in 0.22s ease-out;
+}
+@keyframes rwav-pulse-in {
+  0% { background-color: rgb(56 189 248 / 0.18); }
+  100% { background-color: transparent; }
+}
+.rwav-flash {
+  animation: rwav-pulse-in 1.2s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rwav-page, .rwav-flash { animation: none; }
+}

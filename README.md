@@ -19,7 +19,8 @@ Giám sát thời tiết và chất lượng không khí thời gian thực tạ
 | **Tuần 10:** bộ 9 tool truy vấn DB cho LLM · kết nối Gemini · `insight-worker` sinh Insight Card cho cảnh báo · hậu kiểm số liệu · thẻ dự phòng không cần AI · thẻ trên trang Cảnh báo | ✅ code xong |
 | **Tuần 11:** bản tin sáng 6:00 · AI Analyst chat (SSE, từng chữ) · nút "Vì sao bất thường?" · bộ 43 câu hỏi đánh giá AI | ✅ code xong |
 | **Tuần 12:** `replayer` phát lại 4 sự kiện lịch sử (bão Yagi, nắng nóng 2023, rét hại 2016, bụi mịn 2024) qua toàn bộ pipeline · đồng hồ theo nguồn · bơm bất thường theo lệnh · System Health (thông lượng, lag, độ trễ) · Prometheus + Grafana | ✅ code xong |
-| Tuần 13: load test, tối ưu truy vấn · đánh bóng UI · integration/e2e test | ⏭ tiếp theo |
+| **Tuần 13:** load test 100 → 5.000 msg/s (`scripts/load_test.py`) · đo API · chỉ mục + cache · `scripts/db_migrate.py` · ErrorBoundary, báo mất kết nối, chuyển trang · test tích hợp trên hệ thống thật | ✅ code xong |
+| Tuần 14: báo cáo, slide, video demo, tập dượt | ⏭ tiếp theo |
 
 ## Yêu cầu
 
@@ -537,6 +538,43 @@ Dashboard "RWAV — Pipeline" có sẵn (thông lượng, lag, độ trễ, cả
 | `GET /api/system/pipeline` | số liệu cho trang Hệ thống |
 | `GET /metrics` (= `/api/system/metrics`) | Prometheus |
 
+## Tuần 13: load test, tối ưu, độ ổn định
+
+**1. Cập nhật DB** (DB tạo từ các tuần trước chưa có migration mới — chạy một lần, chạy lại không sao):
+```powershell
+python scripts/db_migrate.py          # áp 080_replay.sql, 090_performance.sql (chỉ mục mới); --list để xem
+```
+
+**2. Load test** (mục 14.2): bơm bản ghi nguồn `loadtest` (tách khỏi dữ liệu thật, tự xoá khi xong) vào
+`raw.weather` theo từng mức, đo trọn đường đi raw → qc-processor → clean → db-sink:
+```powershell
+python scripts/load_test.py                                  # 100 -> 1.000 -> 5.000 msg/s, mỗi mức 60 giây (~5 phút)
+python scripts/load_test.py --rates 200,2000 --duration 30   # tuỳ chọn
+python scripts/load_test.py --api-only                       # chỉ đo API
+```
+Mỗi mức in: tốc độ gửi thực tế · số bản ghi tới `clean.observations` · độ trễ ingest → clean p50/p95/p99 · số bản
+ghi trong DB và thời gian db-sink đuổi kịp sau khi ngừng bơm · consumer lag lớn nhất của từng service · CPU/RAM các
+container (`docker stats`). Sau đó đo 13 endpoint API mà web dùng (lần đầu, p50, p95, req/s với 10 yêu cầu song
+song). Kết quả `data/eval/load_test.json` dùng cho bảng hiệu năng trong báo cáo.
+
+**3. Tối ưu đã làm:** chỉ mục `observations (source, station_id, event_time DESC)` cho "số liệu mới nhất theo nguồn"
+(DISTINCT ON), `insights (kind, source, created_at)`, `anomaly_events (source, station_id, event_time)`; cache Redis
+cho tóm tắt bất thường (thanh bên gọi ở mọi trang), tóm tắt nguồn, số liệu DB của trang Hệ thống; diễn biến toàn
+quốc nguồn Phát lại cache 15 giây thay vì 2 phút. So sánh: chạy `--api-only` trước và sau `db_migrate.py`.
+
+**4. Giao diện ổn định hơn:** lỗi hiển thị ở một trang không còn làm đen cả ứng dụng (ErrorBoundary: thông báo,
+"Thử lại", "Tải lại trang"); dải vàng khi mất WebSocket quá 8 giây hoặc API không trả lời; chuyển trang mờ dần
+(tắt khi Windows bật "giảm hiệu ứng").
+
+**5. Test:**
+```powershell
+python -m pytest -q --basetemp .pytest_tmp                       # unit test (test tích hợp tự bỏ qua)
+$env:RWAV_INTEGRATION = "1"; python -m pytest -q tests/integration --basetemp .pytest_tmp; $env:RWAV_INTEGRATION = ""
+cd web; npm test; cd ..                                           # vitest (đồng hồ phát lại, AI chat...)
+```
+Test tích hợp chạy trên hệ thống thật: gọi mọi endpoint GET mà web dùng với cả 3 nguồn; gửi bản ghi thô và kiểm tra
+nó đi qua QC → DB → API, chuỗi nắng nóng mở được cảnh báo; `/metrics` có đủ chuỗi chính.
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |
@@ -594,9 +632,12 @@ RWAV/
 │   ├── inject_faults.py         # bơm bản ghi lỗi để kiểm chứng QC
 │   ├── evaluate_detectors.py    # tuần 9: so sánh detector trên ERA5/CAMS thật + nhãn bơm, xuất mô hình D7
 │   ├── evaluate_online.py       # tuần 9: so nhãn simulator với sự kiện pipeline phát ra
+│   ├── load_test.py             # tuần 13: load test pipeline + đo API
+│   ├── db_migrate.py            # tuần 13: áp migration còn thiếu vào DB cũ
 │   ├── try_insight.py           # tuần 10: sinh thử Insight Card
 │   └── evaluate_ai.py           # tuần 11: chấm AI Analyst trên bộ câu hỏi
 ├── tests/unit/
+├── tests/integration/           # tuần 13: chạy trên hệ thống thật (RWAV_INTEGRATION=1)
 └── tests/ai_eval/questions.yaml # tuần 11: 43 câu hỏi đánh giá AI
 ```
 

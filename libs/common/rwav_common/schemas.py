@@ -61,7 +61,7 @@ class _Message(BaseModel):
         return cls.model_validate_json(raw)
 
 
-Source = Literal["open_meteo", "aqicn", "openaq", "simulator", "replay"]
+Source = Literal["open_meteo", "aqicn", "openaq", "simulator", "replay", "loadtest"]   # loadtest: tuần 13
 QcFlag = Literal["ok", "suspect", "bad"]
 
 

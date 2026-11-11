@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { useNow, useStations } from "../lib/hooks";
 import { ago, fmtNumber } from "../lib/metrics";
@@ -7,6 +7,7 @@ import { href, useRoute } from "../lib/router";
 import type { ReplayState, Source } from "../lib/types";
 import { useStore } from "../store";
 import { Icon, type IconName } from "./Icons";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { ExplainDrawer } from "./ExplainDrawer";
 import { Toasts } from "./Toasts";
 import { Segmented } from "./ui";
@@ -221,6 +222,28 @@ function Topbar() {
   );
 }
 
+/** Mất WebSocket quá 8 giây -> dải báo rõ ràng (vẫn tự kết nối lại); API không trả lời -> báo luôn. */
+function ConnectionBanner() {
+  const ws = useStore((s) => s.ws);
+  const [since, setSince] = useState<number | null>(null);
+  useNow(2000);
+  const health = useQuery({ queryKey: ["health"], queryFn: api.health, refetchInterval: 15_000, retry: 0 });
+  useEffect(() => {
+    setSince(ws === "open" ? null : (s) => s ?? Date.now());
+  }, [ws]);
+  const wsDown = since !== null && Date.now() - since > 8000;
+  const apiDown = health.isError;
+  if (!wsDown && !apiDown) return null;
+  return (
+    <div role="status" className="flex items-center gap-2 border-b border-amber-400/20 bg-amber-500/10 px-5 py-1.5 text-xs text-amber-100">
+      <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+      {apiDown
+        ? "Không kết nối được API — kiểm tra docker compose ps (service api). Trang sẽ tự thử lại."
+        : "Mất kết nối realtime — đang tự kết nối lại; số liệu trên trang có thể chưa mới nhất."}
+    </div>
+  );
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const { path } = useRoute();
   const main = useRef<HTMLElement>(null);
@@ -232,7 +255,12 @@ export function Shell({ children }: { children: ReactNode }) {
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
-        <main ref={main} className="min-h-0 flex-1 overflow-auto">{children}</main>
+        <ConnectionBanner />
+        <main ref={main} className="min-h-0 flex-1 overflow-auto">
+          <ErrorBoundary resetKey={path}>
+            <div key={path} className="rwav-page">{children}</div>
+          </ErrorBoundary>
+        </main>
         <Toasts />
         <ExplainDrawer />
       </div>

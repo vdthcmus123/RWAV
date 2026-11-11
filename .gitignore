@@ -16,3 +16,4 @@ web/dist/
 Thumbs.db
 _to_delete/
 *.local
+.pytest_tmp/
