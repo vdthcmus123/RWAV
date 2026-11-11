@@ -258,7 +258,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <ConnectionBanner />
         <main ref={main} className="min-h-0 flex-1 overflow-auto">
           <ErrorBoundary resetKey={path}>
-            <div key={path} className="rwav-page">{children}</div>
+            <div key={path.split("/")[1] ?? ""} className="rwav-page h-full">{children}</div>
           </ErrorBoundary>
         </main>
         <Toasts />

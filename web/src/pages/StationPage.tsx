@@ -25,12 +25,15 @@ type RangeKey = (typeof RANGES)[number]["key"];
 
 export function StationPage() {
   const { parts } = useRoute();
-  const id = parts[1];
+  const onStation = parts[0] === "station";
+  const id = onStation ? parts[1] : undefined;
   const idx = useStationIndex();
   const stations = useStations();
   useEffect(() => {
-    if (!id) navigate("/station/VN-HN-001");
-  }, [id]);
+    // chỉ chuyển về Hà Nội khi đang ở đúng trang Địa điểm mà thiếu mã điểm — không kéo người dùng quay lại
+    // khi họ vừa bấm sang trang khác (lúc đó trang này còn render một nhịp với đường dẫn mới)
+    if (onStation && !id) navigate("/station/VN-HN-001");
+  }, [onStation, id]);
   if (stations.isLoading || !id) return <div className="p-4"><Skeleton className="h-40" /></div>;
   const st = idx[id];
   if (!st) return <div className="p-6"><Empty icon="alert" title={`Không có điểm ${id}`} hint={<a className="text-sky-300 underline" href={href("/station/VN-HN-001")}>Về Hà Nội</a>} /></div>;
