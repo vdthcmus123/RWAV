@@ -46,6 +46,7 @@ interface State {
   receive: (msg: LiveMessage) => void;
   setWs: (s: WsStatus) => void;
   toggleSidebar: () => void;
+  setSidebar: (collapsed: boolean) => void;
 }
 
 const RECENT_MAX = 30;
@@ -73,7 +74,7 @@ export const useStore = create<State>((set) => ({
   explain: null,
   openExplain: (explain) => set({ explain }),
   closeExplain: () => set({ explain: null }),
-  sidebarCollapsed: false,
+  sidebarCollapsed: typeof window !== "undefined" && window.innerWidth < 1200,   // màn hình hẹp: thu gọn sẵn
   replay: null,
   setReplay: (replay, clock) =>
     set((s) => {
@@ -132,4 +133,5 @@ export const useStore = create<State>((set) => ({
     }),
   setWs: (ws) => set({ ws }),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  setSidebar: (sidebarCollapsed) => set({ sidebarCollapsed }),
 }));

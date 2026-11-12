@@ -188,7 +188,8 @@ class KafkaProbe:
         try:
             listed = await self.admin.list_consumer_groups()
             ids = sorted({g[0] if isinstance(g, (tuple, list)) else str(g) for g in listed})
-            ids = [g for g in ids if not g.startswith("api-monitor")]
+            # bỏ group tạm của công cụ (load test tạo group riêng mỗi lần chạy, để lại offset cũ -> lag ảo)
+            ids = [g for g in ids if not g.startswith(("api-monitor", "loadtest-"))]
             desc = await self.describe(ids)
             for gid in ids:
                 offs = await self.admin.list_consumer_group_offsets(gid)

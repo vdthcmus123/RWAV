@@ -589,6 +589,14 @@ cd web; npm test; cd ..                                           # vitest (đ�
 Test tích hợp chạy trên hệ thống thật: gọi mọi endpoint GET mà web dùng với cả 3 nguồn; gửi bản ghi thô và kiểm tra
 nó đi qua QC → DB → API, chuỗi nắng nóng mở được cảnh báo; `/metrics` có đủ chuỗi chính.
 
+## Cập nhật giao diện (sau tuần 13)
+
+- Mọi trang luôn dùng **dữ liệu thời gian thực** (Open-Meteo); bỏ nút chọn nguồn ở thanh trên.
+- Dữ liệu phát lại **chỉ hiển thị trong trang Replay**: biểu đồ các điểm chính, "cao nhất/lạnh nhất lúc này",
+  danh sách cảnh báo (bấm để mở Insight Card), hỏi AI về sự kiện. Dừng phát không còn ảnh hưởng trang khác.
+- Bỏ phần Giả lập khỏi giao diện. Service `simulator` vẫn còn trong mã (profile `sim`, không tự chạy) vì số liệu
+  đánh giá detector trực tuyến (tuần 9) được tạo bằng nó; tắt nếu đang chạy: `docker compose --profile sim rm -sf simulator`.
+
 ## Lệnh thường dùng
 
 | Mục đích | Lệnh |

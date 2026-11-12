@@ -13,6 +13,7 @@ from rwav_common.openmeteo import (
     air_quality_current_params,
     forecast_current_params,
     parse_current,
+    parse_past_hours,
     raise_for_response,
 )
 from rwav_common.ratelimit import WeightedRateLimiter
@@ -43,6 +44,10 @@ class OpenMeteoRealtime:
         self.batch_size = batch_size
         # mốc thời gian gần nhất đã phát cho (trạm, loại) -> không phát lại khi API chưa cập nhật
         self.last_emitted: dict[tuple[str, str], int] = {}
+        # Lần lấy AQ đầu tiên sau khi khởi động: lấy thêm vài giờ trước để QC tính được VN_AQI (NowCast cần
+        # ≥ 2 trong 3 giờ gần nhất) ngay, kể cả khi hệ thống vừa tắt nhiều giờ.
+        self.aq_warm = False
+        self.aq_past_hours = 3
 
     async def _call(self, url: str, params: dict, n_loc: int, n_var: int):
         if self.limiter:
@@ -62,9 +67,16 @@ class OpenMeteoRealtime:
                                         len(CURRENT_WEATHER) + 1)
                 readings = parse_current(body, CURRENT_WEATHER, with_minutely_precip=True)
             else:
-                body = await self._call(AIR_QUALITY_URL, air_quality_current_params(lats, lons), len(batch),
-                                        len(CURRENT_AQ))
+                past = 0 if self.aq_warm else self.aq_past_hours
+                body = await self._call(AIR_QUALITY_URL, air_quality_current_params(lats, lons, past), len(batch),
+                                        len(CURRENT_AQ) * (1 + past))
                 readings = parse_current(body, CURRENT_AQ)
+                if past:
+                    history = parse_past_hours(body, CURRENT_AQ, before=min(r.time for r in readings))
+                    for st, rows in zip(batch, history, strict=False):
+                        out += [Observation(station_id=st.station_id, source="open_meteo",
+                                            event_time=datetime.fromtimestamp(t, UTC), ingest_time=ingest_time,
+                                            lat=st.lat, lon=st.lon, metrics=vals) for t, vals in rows]
             if len(readings) != len(batch):
                 raise ValueError(f"API trả {len(readings)} điểm, gửi {len(batch)}")
             for st, r in zip(batch, readings, strict=True):
@@ -83,4 +95,6 @@ class OpenMeteoRealtime:
                     metrics=r.values,
                 ))
                 self.last_emitted[key] = r.time
+        if kind == KIND_AQ:
+            self.aq_warm = True
         return out

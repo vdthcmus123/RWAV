@@ -68,6 +68,7 @@ export const api = {
   health: () => getJSON<HealthResponse>("/api/health"),
   pipeline: () => getJSON<PipelineResponse>("/api/system/pipeline"),
   replay: () => getJSON<ReplayResponse>("/api/replay"),
+  aiStatus: () => getJSON<{ enabled: boolean; model?: string; max_per_hour?: number }>("/api/ai/status"),
   replayStart: (event: string, speed: number) => postJSON<{ queued: boolean }>("/api/replay/start", { event, speed }),
   replayControl: (action: "pause" | "resume" | "stop" | "speed", speed?: number) =>
     postJSON<{ queued: boolean }>("/api/replay/control", { action, speed }),

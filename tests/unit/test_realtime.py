@@ -78,9 +78,32 @@ def test_ingestor_batches_dedupes_and_converts():
     api.t += 900
     assert len(asyncio.run(src.poll(KIND_WEATHER, st))) == 66
     # AQ là luồng riêng, không bị chặn bởi mốc của weather
+    src.aq_warm = True
     assert len(asyncio.run(src.poll(KIND_AQ, st))) == 66
     assert lim.used(86400) == pytest.approx(
         realtime_weight(30, 7) * 2 * 3 + realtime_weight(6, 7) * 3 + realtime_weight(30, 2) * 2 + realtime_weight(6, 2))
+
+
+def test_ingestor_first_aq_poll_backfills_past_hours():
+    def item(t):
+        return {**aq_item(t), "hourly": {"time": [t - 10800, t - 7200, t - 3600, t], "pm2_5": [40.0, None, 50.0, 55.0],
+                                        "pm10": [60.0, None, 70.0, 75.0]}}
+
+    calls = []
+
+    async def api(url, params):
+        calls.append(params)
+        n = len(params["latitude"].split(","))
+        return 200, [item(T0) for _ in range(n)] if n > 1 else item(T0)
+
+    src = OpenMeteoRealtime(api, None, batch_size=33)
+    obs = asyncio.run(src.poll(KIND_AQ, STATIONS[:2]))
+    assert calls[0]["past_hours"] == "3" and calls[0]["forecast_hours"] == "0"
+    hn = [o for o in obs if o.station_id == STATIONS[0].station_id]
+    assert [int(o.event_time.timestamp()) for o in hn] == [T0 - 10800, T0 - 3600, T0]   # giờ toàn None bị bỏ
+    assert src.aq_warm
+    asyncio.run(src.poll(KIND_AQ, STATIONS[:2]))
+    assert "past_hours" not in calls[-1]
 
 
 def test_ingestor_rejects_count_mismatch():

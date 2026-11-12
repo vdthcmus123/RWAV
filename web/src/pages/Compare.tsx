@@ -8,7 +8,7 @@ import { SafetyRadar, useSafetyExtras } from "../components/SafetyRadar";
 import { StationPicker } from "../components/StationPicker";
 import { Empty, ErrorBox, Panel, Segmented, Skeleton } from "../components/ui";
 import { api } from "../lib/api";
-import { axisBase, fmtFull, INK, legendBase, num, timeAxisLabel, tipRow, tooltipBase } from "../lib/chart";
+import { axisBase, fmtFull, INK, legendBase, num, timeAxisLabel, tipRow, tooltipBase, breakGaps } from "../lib/chart";
 import { useStationIndex } from "../lib/hooks";
 import { fmtNumber } from "../lib/metrics";
 import { CAT_DARK } from "../lib/regions";
@@ -93,7 +93,7 @@ export function Compare() {
     yAxis: { type: "value", ...axisBase, scale: v !== "precipitation" },
     series: series.map((s) => v === "precipitation"
       ? { name: s.name, type: "bar" as const, barMaxWidth: 6, data: s.pts.map((p) => [new Date(p.t).getTime(), p.v]), itemStyle: { color: s.color } }
-      : { name: s.name, type: "line" as const, symbol: "none", data: s.pts.map((p) => [new Date(p.t).getTime(), p.v]),
+      : { name: s.name, type: "line" as const, symbol: "none", data: breakGaps(s.pts.map((p) => [new Date(p.t).getTime(), p.v])),
           lineStyle: { width: 2, color: s.color }, itemStyle: { color: s.color },
           endLabel: { show: series.length <= 4, color: INK.primary, fontSize: 11, formatter: () => s.name, width: 100, overflow: "truncate" } }),
   }), [key, v, source, slots.join()]); // eslint-disable-line react-hooks/exhaustive-deps

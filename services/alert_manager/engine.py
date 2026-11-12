@@ -133,8 +133,11 @@ class Notice:
 
 class AlertEngine:
     def __init__(self, rules: Rules, station_region: dict[str, str], station_name: dict[str, str] | None = None,
-                 region_name: dict[str, str] | None = None) -> None:
+                 region_name: dict[str, str] | None = None, stale: timedelta = timedelta(hours=6)) -> None:
         self.rules = rules
+        # hazard theo giá trị (nóng, AQI...) không có expire: nếu trạm không còn số liệu quá `stale` (hệ thống tắt,
+        # nguồn ngừng gửi, AQI chưa tính được) thì kết thúc, tránh cảnh báo treo "đang mở" hàng chục giờ
+        self.stale = stale
         self.region_of = station_region
         self.name_of = station_name or {}
         self.region_name = region_name or {}
@@ -161,15 +164,16 @@ class AlertEngine:
         return out, notes
 
     def tick(self, source: str, now: datetime) -> tuple[list[Alert], list[Notice]]:
-        """Kết thúc trạm của hazard theo sự kiện đã quá hạn (expire), rồi cập nhật nhóm."""
+        """Kết thúc trạm của hazard theo sự kiện đã quá hạn (expire) hoặc trạm mất số liệu quá `stale`,
+        rồi cập nhật nhóm."""
         out: list[Alert] = []
         notes: list[Notice] = []
         touched: set[tuple[str, str]] = set()
         for (src, hz, sid), st in self.stations.items():
             rule = self.rules.hazards.get(hz)
-            if src != source or rule is None or rule.expire is None or not st.active or st.last_signal is None:
+            if src != source or rule is None or not st.active or st.last_signal is None:
                 continue
-            if now - st.last_signal > rule.expire:
+            if now - st.last_signal > (rule.expire or self.stale):
                 st.active = False
                 touched.add((hz, self.region_of[sid]))
         for hz, region in touched:

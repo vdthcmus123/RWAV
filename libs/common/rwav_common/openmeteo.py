@@ -160,9 +160,11 @@ def forecast_current_params(lats, lons) -> dict[str, str]:
     }
 
 
-def air_quality_current_params(lats, lons) -> dict[str, str]:
+def air_quality_current_params(lats, lons, past_hours: int = 0) -> dict[str, str]:
+    extra = {"hourly": ",".join(CURRENT_AQ), "past_hours": str(past_hours), "forecast_hours": "0"} if past_hours else {}
     return {
         **_coords(lats, lons),
+        **extra,
         "current": ",".join(CURRENT_AQ),
         "domains": "cams_global",
         "timezone": "GMT",
@@ -186,6 +188,23 @@ def _num(v) -> float | None:
     except (TypeError, ValueError):
         return None
     return f if f == f and abs(f) != float("inf") else None
+
+
+def parse_past_hours(body: dict | list, variables: tuple[str, ...], before: int) -> list[list[tuple[int, dict]]]:
+    """Các giờ quá khứ (< `before`, unixtime) trong khối `hourly` của từng điểm — không cần pandas."""
+    items = body if isinstance(body, list) else [body]
+    out = []
+    for item in items:
+        h = item.get("hourly") or {}
+        rows = []
+        for i, t in enumerate(h.get("time") or []):
+            if t >= before:
+                continue
+            vals = {v: (None if (h.get(v) or [None] * (i + 1))[i] is None else float(h[v][i])) for v in variables}
+            if any(x is not None for x in vals.values()):
+                rows.append((int(t), vals))
+        out.append(rows)
+    return out
 
 
 def parse_current(body: dict | list, variables: tuple[str, ...], with_minutely_precip: bool = False

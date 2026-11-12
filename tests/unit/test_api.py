@@ -114,7 +114,10 @@ def test_api_anomaly_type_literal_matches_schema():
 
 # ------------------------------------------------------------------ tuần 8: cảnh báo
 def test_alerts_sql_status_filters():
-    assert "status <> 'resolved'" in q.alerts_sql("active", False) and "$2" not in q.alerts_sql("active", False)
+    assert "status <> 'resolved'" in q.alerts_sql("active", False)
+    # mọi tham số $1..$3 phải xuất hiện: asyncpg/PG báo lỗi khi không suy ra được kiểu của tham số không dùng
+    for st in ("active", "resolved", "all"):
+        assert all(f"${i}" in q.alerts_sql(st, False) for i in (1, 2, 3)), st
     assert "status = 'resolved' AND updated_at > rwav_now($1)" in q.alerts_sql("resolved", False)
     assert "region = $4" in q.alerts_sql("all", True)
 

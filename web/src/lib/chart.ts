@@ -47,3 +47,18 @@ export function tipRow(color: string, label: string, value: string): string {
   <span style="display:flex;align-items:center;gap:6px;color:${INK.secondary}"><span style="width:8px;height:8px;border-radius:9999px;background:${color}"></span>${label}</span>
   <b style="color:${INK.primary};font-weight:600">${value}</b></div>`;
 }
+
+/** Chèn điểm rỗng khi hai điểm liền nhau cách nhau quá `maxGapMs` (VD hệ thống tắt qua đêm) để đường không
+ *  nối thẳng qua khoảng thiếu dữ liệu — đường bị đứt đúng chỗ không có số liệu. */
+export function breakGaps<T extends (number | null)[]>(data: T[], maxGapMs = 3 * 3600_000): (T | [number, null])[] {
+  const out: (T | [number, null])[] = [];
+  for (let i = 0; i < data.length; i++) {
+    if (i > 0) {
+      const a = data[i - 1][0] as number;
+      const b = data[i][0] as number;
+      if (b - a > maxGapMs) out.push([a + (b - a) / 2, null]);
+    }
+    out.push(data[i]);
+  }
+  return out;
+}

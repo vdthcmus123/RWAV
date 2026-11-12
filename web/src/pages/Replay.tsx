@@ -1,4 +1,5 @@
-// Phát lại & Giả lập (tuần 12): chọn sự kiện lịch sử, điều khiển replayer, theo dõi diễn biến; bơm bất thường vào simulator.
+// Phát lại sự kiện lịch sử (tuần 12): chọn sự kiện, điều khiển replayer, theo dõi diễn biến, cảnh báo, Insight Card
+// và hỏi AI — tất cả trong trang này với nguồn "replay"; các trang khác luôn là dữ liệu thời gian thực.
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import type { EChartsOption } from "echarts";
 import { useMemo, useState } from "react";
@@ -9,9 +10,11 @@ import { Empty, Kpi, Panel } from "../components/ui";
 import { HazardIcon, SEVERITY, STATUS } from "../lib/alerts";
 import { api } from "../lib/api";
 import { axisBase, fmtFull, legendBase, num, timeAxisLabel, tipRow, tooltipBase } from "../lib/chart";
-import { useStationIndex, useStations } from "../lib/hooks";
-import { ago, fmtNumber, fmtTime, METRICS, type MetricKey } from "../lib/metrics";
-import { navigate } from "../lib/router";
+import { useStationIndex } from "../lib/hooks";
+import { colorFor, fmtNumber, fmtTime, METRICS, type MetricKey } from "../lib/metrics";
+import { streamAi } from "../lib/ai";
+import { AiAnswer, type AiMessage, applyEvent, emptyAnswer } from "../components/AiAnswer";
+import { InsightCard } from "../components/InsightCard";
 import type { ReplayEvent, ReplayState } from "../lib/types";
 import { useStore } from "../store";
 
@@ -46,7 +49,7 @@ export function Replay() {
   return (
     <div className="grid grid-cols-1 gap-3 p-3 2xl:grid-cols-[1fr_400px]">
       <div className="min-w-0 space-y-3">
-        <Player state={state} event={current} online={q.data?.online ?? false} clock={q.data?.clock ?? null} />
+        <Player state={state} online={q.data?.online ?? false} clock={q.data?.clock ?? null} />
         {current && state.status !== "idle" && <Progress state={state} event={current} />}
         <Panel title="Sự kiện lịch sử" subtitle="Dữ liệu ERA5 (thời tiết) + CAMS (bụi) theo giờ, giữ nguyên ngày giờ gốc nên so đúng khí hậu nền của mùa đó">
           {!events.length ? <Empty title="Chưa có danh sách sự kiện" hint="Kiểm tra config/replay_events.yaml và service replayer" /> : (
@@ -57,21 +60,17 @@ export function Replay() {
         </Panel>
       </div>
       <div className="space-y-3">
+        {current && state.status !== "idle" && <Leaders state={state} event={current} />}
         <ReplayAlerts state={state} />
-        <SimulatorPanel />
+        {current && state.status !== "idle" && <AskReplay event={current} />}
       </div>
     </div>
   );
 }
 
-function Player({ state, event, online, clock }: { state: ReplayState; event: ReplayEvent | null; online: boolean; clock: string | null }) {
-  const setSource = useStore((s) => s.setSource);
+function Player({ state, online, clock }: { state: ReplayState; online: boolean; clock: string | null }) {
   const ctl = useMutation({ mutationFn: (a: { action: "pause" | "resume" | "stop" | "speed"; speed?: number }) => api.replayControl(a.action, a.speed) });
   const [label, cls] = STATUS_TEXT[state.status] ?? [state.status, "text-slate-300"];
-  const go = (path: string) => {
-    setSource("replay");
-    navigate(path);
-  };
   const busy = running(state.status);
   return (
     <div className="rounded-xl border border-violet-400/20 bg-gradient-to-r from-violet-500/[0.08] to-sky-500/[0.04] p-4">
@@ -113,15 +112,9 @@ function Player({ state, event, online, clock }: { state: ReplayState; event: Re
           </div>
         </div>
       </div>
-      {event && (
-        <div className="mt-3 flex flex-wrap gap-2 border-t border-white/[0.06] pt-3 text-xs">
-          <button onClick={() => go("/")} className="rounded-md bg-white/[0.06] px-2.5 py-1 text-slate-200 hover:bg-white/10">Xem trên bản đồ →</button>
-          <button onClick={() => go("/alerts")} className="rounded-md bg-white/[0.06] px-2.5 py-1 text-slate-200 hover:bg-white/10">Cảnh báo →</button>
-          <button onClick={() => go("/anomalies")} className="rounded-md bg-white/[0.06] px-2.5 py-1 text-slate-200 hover:bg-white/10">Bất thường →</button>
-          <button onClick={() => go("/analyst")} className="rounded-md bg-white/[0.06] px-2.5 py-1 text-slate-200 hover:bg-white/10">Hỏi AI về sự kiện →</button>
-          <span className="ml-auto self-center text-slate-500">Các trang sẽ chuyển sang nguồn “Phát lại”</span>
-        </div>
-      )}
+      <p className="mt-3 border-t border-white/[0.06] pt-2.5 text-[11.5px] text-slate-500">
+        Dữ liệu phát lại chỉ hiển thị trong trang này (biểu đồ, điểm nổi bật, cảnh báo, hỏi AI). Các trang khác luôn là dữ liệu thời gian thực.
+      </p>
     </div>
   );
 }
@@ -244,18 +237,20 @@ function EventCard({ ev, active, disabled }: { ev: ReplayEvent; active: boolean;
 function ReplayAlerts({ state }: { state: ReplayState }) {
   const tick = useStore((s) => s.alertTick);
   const q = useQuery({ queryKey: ["replay-alerts", tick, state.clock?.slice(0, 13)], queryFn: () => api.alerts("replay", "all", 24 * 30), refetchInterval: running(state.status) ? 5000 : 30_000 });
-  const setSource = useStore((s) => s.setSource);
+  const [open, setOpen] = useState<string | null>(null);
   const items = q.data?.items ?? [];
   return (
-    <Panel title="Cảnh báo trong lúc phát" subtitle="alert-manager mở · leo thang · kết thúc theo đúng luật như dữ liệu thật" bodyClass="max-h-[460px] overflow-auto">
+    <Panel title="Cảnh báo trong lúc phát" subtitle="Bấm một cảnh báo để xem Insight Card do AI viết" bodyClass="max-h-[520px] overflow-auto">
       {!items.length ? <Empty title="Chưa có cảnh báo" hint="Cảnh báo xuất hiện khi dữ liệu phát lại vượt ngưỡng hazard" /> : (
         <ul className="divide-y divide-white/[0.06]">
           {items.map((a) => {
             const sev = SEVERITY[a.severity];
             const st = STATUS[a.status];
+            const isOpen = open === a.alert_id;
             return (
               <li key={a.alert_id}>
-                <button onClick={() => { setSource("replay"); navigate(`/alerts?id=${a.alert_id}`); }} className="flex w-full items-start gap-2.5 py-2 text-left hover:bg-white/[0.03]">
+                <button onClick={() => setOpen(isOpen ? null : a.alert_id)} aria-expanded={isOpen}
+                  className="flex w-full items-start gap-2.5 py-2 text-left hover:bg-white/[0.03]">
                   <span className="mt-0.5 rounded-md p-1" style={{ background: sev.bg }}><HazardIcon type={a.hazard_type} size={16} color={sev.color} /></span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] text-slate-100">{a.title}</span>
@@ -263,7 +258,9 @@ function ReplayAlerts({ state }: { state: ReplayState }) {
                       <span style={{ color: sev.color }}>{sev.label}</span> · <span style={{ color: st.color }}>{st.label}</span> · {fmtTime(a.started_at)} · {a.station_ids.length} điểm
                     </span>
                   </span>
+                  <span className={`mt-1 text-slate-500 transition ${isOpen ? "rotate-90" : ""}`}>▸</span>
                 </button>
+                {isOpen && <AlertInsight id={a.alert_id} />}
               </li>
             );
           })}
@@ -273,55 +270,86 @@ function ReplayAlerts({ state }: { state: ReplayState }) {
   );
 }
 
-const SIM_METRICS: [string, string][] = [["temperature_2m", "Nhiệt độ"], ["relative_humidity_2m", "Độ ẩm"], ["surface_pressure", "Áp suất"], ["wind_gusts_10m", "Gió giật"], ["pm2_5", "PM2.5"]];
-const SIM_TYPES: [string, string, string][] = [
-  ["spike", "Đột biến", "±6σ ở 1 bản ghi"], ["level_shift", "Dịch mức", "+4σ trong 60 phút"], ["drift", "Trôi dần", "0 → 5σ trong 2 giờ"],
-  ["stuck", "Kẹt số", "giữ nguyên 7 giờ"], ["persistent", "Kéo dài", "+2,5σ trong 7 giờ (D8)"],
-];
+function AlertInsight({ id }: { id: string }) {
+  const tick = useStore((s) => s.alertTick);
+  const q = useQuery({ queryKey: ["replay-alert", id, tick], queryFn: () => api.alert(id), refetchInterval: (qq) => (qq.state.data?.insight ? false : 10_000) });
+  if (!q.data) return <p className="pb-3 pl-9 text-xs text-slate-500">Đang tải…</p>;
+  return <div className="pb-3"><InsightCard alert={q.data} /></div>;
+}
 
-function SimulatorPanel() {
-  const sum = useQuery({ queryKey: ["summary"], queryFn: api.summary, refetchInterval: 15_000 });
-  const sim = sum.data?.sources.find((s) => s.source === "simulator");
-  const { data: stations } = useStations();
-  const [f, setF] = useState({ station_id: "VN-HN-001", metric: "temperature_2m", anomaly_type: "spike", magnitude: "" });
-  const inject = useMutation({
-    mutationFn: () => api.simInject({ station_id: f.station_id, metric: f.metric, anomaly_type: f.anomaly_type, magnitude: f.magnitude === "" ? null : Number(f.magnitude.replace(",", ".")) }),
-  });
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-  const sel = "w-full rounded-md border border-white/10 bg-black/30 px-2 py-1.5 text-xs text-slate-200";
+/** Điểm nổi bật theo biến chính của sự kiện, tại thời điểm đang phát. */
+function Leaders({ state, event }: { state: ReplayState; event: ReplayEvent }) {
+  const idx = useStationIndex();
+  const metric = METRIC_OF[event.metric] ?? "temperature_2m";
+  const meta = METRICS[metric];
+  const asc = event.id.startsWith("cold");
+  const q = useQuery({ queryKey: ["replay-latest", state.clock], queryFn: () => api.latest("replay"), refetchInterval: running(state.status) ? 5000 : false });
+  const rows = (q.data?.items ?? [])
+    .map((it) => ({ sid: it.station_id, v: it.metrics[metric] }))
+    .filter((r): r is { sid: string; v: number } => typeof r.v === "number")
+    .sort((a, b) => (asc ? a.v - b.v : b.v - a.v))
+    .slice(0, 8);
+  const max = Math.max(...rows.map((r) => Math.abs(r.v)), 1);
   return (
-    <Panel title="Simulator — bơm bất thường có nhãn" subtitle="Nhãn ghi vào injected_anomalies để đối chiếu với sự kiện detector phát ra">
-      <p className="text-[13px] text-slate-300">
-        {sim ? <span className="text-emerald-300">● Đang chạy · {sim.stations} điểm · {ago(sim.latest, Date.now())}</span>
-          : <span className="text-slate-400">○ Không chạy — <code className="text-slate-300">docker compose --profile sim up -d simulator</code></span>}
-      </p>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <label className="col-span-2 text-[11px] text-slate-400">Điểm
-          <select className={sel} value={f.station_id} onChange={set("station_id")}>
-            {(stations ?? []).map((s) => <option key={s.station_id} value={s.station_id}>{s.name} ({s.station_id})</option>)}
-          </select>
-        </label>
-        <label className="text-[11px] text-slate-400">Biến
-          <select className={sel} value={f.metric} onChange={set("metric")}>{SIM_METRICS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-        </label>
-        <label className="text-[11px] text-slate-400">Độ lớn (σ, để trống = mặc định)
-          <input className={sel} value={f.magnitude} onChange={set("magnitude")} placeholder="VD 6 hoặc -5" inputMode="decimal" />
-        </label>
-        <div className="col-span-2 grid grid-cols-1 gap-1" role="radiogroup" aria-label="Loại bất thường">
-          {SIM_TYPES.map(([k, l, d]) => (
-            <label key={k} className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs ${f.anomaly_type === k ? "bg-sky-500/15 text-sky-100" : "text-slate-300 hover:bg-white/[0.04]"}`}>
-              <input type="radio" name="atype" value={k} checked={f.anomaly_type === k} onChange={set("anomaly_type")} className="accent-sky-400" />
-              <span className="w-20 font-medium">{l}</span><span className="text-slate-500">{d}</span>
-            </label>
+    <Panel title={`${asc ? "Lạnh nhất" : "Cao nhất"} lúc này · ${meta.label}`} subtitle={state.clock ? `Tại ${replayLabel(null, state.clock)} (giờ của sự kiện)` : ""}>
+      {!rows.length ? <Empty title="Chưa có số liệu" /> : (
+        <ul className="space-y-1.5">
+          {rows.map((r, i) => (
+            <li key={r.sid} className="grid grid-cols-[18px_1fr_70px] items-center gap-2 text-[13px]">
+              <span className="text-right text-[11px] text-slate-500">{i + 1}</span>
+              <span className="min-w-0">
+                <span className="block truncate text-slate-200">{idx[r.sid]?.name ?? r.sid}</span>
+                <span className="mt-0.5 block h-1.5 rounded-full" style={{ width: `${Math.max(6, (100 * Math.abs(r.v)) / max)}%`, background: colorFor(metric, r.v) }} />
+              </span>
+              <span className="text-right tabular-nums text-slate-100">{fmtNumber(r.v, meta.decimals)} <span className="text-[11px] text-slate-500">{meta.unit}</span></span>
+            </li>
           ))}
-        </div>
-      </div>
-      <div className="mt-3 flex items-center gap-2">
-        <button onClick={() => inject.mutate()} disabled={!sim || inject.isPending}
-          className="rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-400 disabled:opacity-40">Bơm</button>
-        {inject.isSuccess && <span className="text-xs text-emerald-300">Đã gửi — xem trang Bất thường (nguồn Giả lập) sau 10–60 giây</span>}
-        {inject.isError && <span className="text-xs text-rose-300">{String(inject.error)}</span>}
-      </div>
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+/** Hỏi AI về sự kiện đang phát (nguồn replay: "bây giờ" là giờ của sự kiện). */
+function AskReplay({ event }: { event: ReplayEvent }) {
+  const [q, setQ] = useState("");
+  const [m, setM] = useState<AiMessage | null>(null);
+  const status = useQuery({ queryKey: ["ai-status"], queryFn: api.aiStatus, staleTime: 60_000 });
+  const suggestions = event.id === "yagi"
+    ? ["Nơi nào gió giật mạnh nhất trong bão và cao hơn bình thường bao nhiêu?", "Áp suất ở Hạ Long thay đổi thế nào khi bão đi qua?"]
+    : event.metric === "pm2_5" ? ["Ô nhiễm bụi mịn tệ nhất ở đâu và lúc nào?", "PM2.5 Hà Nội so với mức bình thường thế nào?"]
+      : ["Nơi nào có nhiệt độ cực đoan nhất trong đợt này?", "Nhiệt độ Hà Nội so với bình thường cùng kỳ ra sao?"];
+  const ask = async (text: string) => {
+    const question = text.trim();
+    if (!question) return;
+    setQ("");
+    setM(emptyAnswer());
+    try {
+      await streamAi("/api/ai/chat", { question, history: [], source: "replay" }, (e) => setM((x) => applyEvent(x ?? emptyAnswer(), e)));
+    } catch (e) {
+      setM((x) => applyEvent(x ?? emptyAnswer(), { type: "error", message: String(e) }));
+    }
+  };
+  const disabled = status.data ? !status.data.enabled : false;
+  return (
+    <Panel title="Hỏi AI về sự kiện" subtitle="AI tra số liệu của sự kiện đang phát lại">
+      {disabled ? <p className="text-xs text-slate-400">Chưa bật AI (thiếu GEMINI_API_KEY).</p> : (
+        <>
+          {!m && (
+            <div className="mb-2 flex flex-col gap-1.5">
+              {suggestions.map((s) => (
+                <button key={s} onClick={() => void ask(s)} className="rounded-lg border border-white/[0.07] px-2.5 py-1.5 text-left text-xs text-slate-300 hover:bg-white/[0.04]">{s}</button>
+              ))}
+            </div>
+          )}
+          {m && <div className="mb-3 text-[13px]"><AiAnswer m={m} /></div>}
+          <form onSubmit={(e) => { e.preventDefault(); void ask(q); }} className="flex gap-2">
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Câu hỏi về sự kiện…"
+              className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500" />
+            <button type="submit" disabled={!q.trim() || m?.streaming} className="rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40">Hỏi</button>
+          </form>
+        </>
+      )}
     </Panel>
   );
 }

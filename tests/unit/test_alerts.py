@@ -152,3 +152,15 @@ def test_telegram_message_format():
 @pytest.mark.parametrize("v,expected", [(150, None), (151, 0), (200, 0), (201, 1), (300, 1), (301, 2)])
 def test_aqi_levels(v, expected):
     assert RULES.hazards["air_quality"].level_of(v) == expected
+
+
+def test_value_hazard_resolves_when_station_goes_silent():
+    from datetime import timedelta as td
+
+    e = AlertEngine(RULES, {"VN-HN-001": "dbbb"})
+    t = datetime(2026, 11, 11, 15, tzinfo=UTC)
+    a, _ = e.update("open_meteo", "aqi", "VN-HN-001", 160.0, t)
+    assert a and a[-1].status == "open"
+    assert e.tick("open_meteo", t + td(hours=5)) == ([], [])         # còn trong hạn
+    out, notes = e.tick("open_meteo", t + td(hours=7))                # 7 giờ không có AQI -> kết thúc
+    assert out[-1].status == "resolved" and notes[-1].reason == "resolved"

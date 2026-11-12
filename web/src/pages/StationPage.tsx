@@ -59,8 +59,8 @@ function StationView({ st }: { st: Station }) {
   return (
     <div className="space-y-3 p-3">
       {/* đầu trang */}
-      <div className="flex flex-wrap items-stretch gap-3">
-        <Panel className="min-w-[320px] flex-1" bodyClass="flex flex-wrap items-center gap-5 pt-3.5">
+      <div className="grid grid-cols-1 items-stretch gap-3 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+        <Panel className="min-w-0" bodyClass="flex flex-wrap items-center gap-5 pt-3.5">
           <MiniMap width={120} points={[{ lon: st.lon, lat: st.lat }]} highlight={[st.province]} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -74,7 +74,7 @@ function StationView({ st }: { st: Station }) {
               thời tiết cập nhật {ago(item?.event_time, now)} ({fmtTime(item?.event_time)}) · bụi {ago(item?.aq_time, now)}
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <StationPicker value={st.station_id} onChange={(id) => navigate(`/station/${id}`)} />
+              <StationPicker className="min-w-0 max-w-[260px]" value={st.station_id} onChange={(id) => navigate(`/station/${id}`)} />
               <a href={href(`/compare?ids=${st.station_id}`)} className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/[0.06]">
                 <Icon name="compare" size={14} /> So sánh
               </a>
@@ -84,7 +84,7 @@ function StationView({ st }: { st: Station }) {
             </div>
           </div>
         </Panel>
-        <div className="grid flex-[1.4] grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
           <Now metric="temperature_2m" v={m.temperature_2m} />
           <Now metric="relative_humidity_2m" v={m.relative_humidity_2m} />
           <Now metric="precip_1h" v={m.precip_1h} />

@@ -25,7 +25,6 @@ const GROUP_DESC: Record<string, string> = {
   "insight-worker": "alerts → Insight Card, bản tin sáng (Gemini)",
   "api-live": "cầu Kafka → Redis → WebSocket",
   replayer: "phát lại sự kiện lịch sử (lệnh control)",
-  simulator: "nhận lệnh bơm bất thường",
 };
 
 function Dot({ ok, warn }: { ok: boolean | null; warn?: boolean }) {
@@ -43,7 +42,7 @@ export function SystemPage() {
   const { ws, messages, lastMessageAt, source } = useStore();
   useNow(5000);
   const stations = useStations();
-  const src = sum.data?.sources ?? [];
+  const src = (sum.data?.sources ?? []).filter((s) => s.source === "open_meteo" || s.source === "replay");
   const fresh = (s: { source: string; latest: string | null }) =>
     s.latest !== null && ((s.source === "replay" ? nowMs() : Date.now()) - new Date(s.latest).getTime()) / 60000 < (STALE_MIN[s.source] ?? 60);
   const p = pipe.data;
@@ -52,7 +51,7 @@ export function SystemPage() {
 
   const nodes: { name: string; desc: string; ok: boolean | null }[] = [
     { name: "ingestor", desc: "Open-Meteo → raw.*", ok: src.some((s) => s.source === "open_meteo" && fresh(s)) },
-    { name: "simulator / replayer", desc: "giả lập · phát lại → raw.*", ok: groupOk(g["simulator"]) || groupOk(g["replayer"]) || null },
+    { name: "replayer", desc: "phát lại sự kiện → raw.*", ok: groupOk(g["replayer"]) },
     { name: "Kafka", desc: `${fmtNumber((rate("raw.weather") ?? 0) + (rate("raw.aqi") ?? 0), 1)} msg/s vào`, ok: p ? p.available : null },
     { name: "qc-processor", desc: "raw.* → clean", ok: groupOk(g["qc-processor"]) },
     { name: "anomaly-processor", desc: "clean → anomalies", ok: groupOk(g["anomaly-processor"]) },
@@ -62,7 +61,7 @@ export function SystemPage() {
     { name: "API + Redis", desc: "REST · WebSocket", ok: health.data ? health.data.redis : false },
     { name: "Web", desc: `WebSocket ${ws === "open" ? "mở" : ws === "connecting" ? "đang kết nối" : "đóng"}`, ok: ws === "open" },
   ];
-  const lagTotal = (p?.groups ?? []).reduce((a, x) => a + x.lag_total, 0);
+  const lagTotal = (p?.groups ?? []).filter((x) => !x.group.startsWith("loadtest")).reduce((a, x) => a + x.lag_total, 0);
   const rawIn = (rate("raw.weather") ?? 0) + (rate("raw.aqi") ?? 0);
 
   return (
@@ -112,7 +111,7 @@ export function SystemPage() {
                 <tr><th className="py-1.5 font-medium">Service</th><th className="text-right font-medium">Thành viên</th><th className="text-right font-medium">Lag</th></tr>
               </thead>
               <tbody>
-                {p.groups.map((x) => (
+                {p.groups.filter((x) => x.group !== "simulator" && !x.group.startsWith("loadtest")).map((x) => (
                   <tr key={x.group} className="border-t border-white/[0.06]" title={Object.entries(x.lag).map(([t, v]) => `${t}: ${v}`).join("\n")}>
                     <td className="py-1.5">
                       <span className="flex items-center gap-2"><Dot ok={groupOk(x)} /><span className="text-slate-100">{x.group}</span></span>

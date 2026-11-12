@@ -3,7 +3,7 @@ import { useQueries } from "@tanstack/react-query";
 import type { EChartsOption } from "echarts";
 import { useMemo } from "react";
 import { api } from "../lib/api";
-import { axisBase, fmtFull, INK, legendBase, num, timeAxisLabel, tipRow, tooltipBase } from "../lib/chart";
+import { axisBase, fmtFull, INK, legendBase, num, timeAxisLabel, tipRow, tooltipBase, breakGaps } from "../lib/chart";
 import { AQI_LEVELS, aqiLevel, fmtNumber } from "../lib/metrics";
 import type { AnomalyItem, SeriesPoint } from "../lib/types";
 import { DOWN, TYPE_LABEL, UP } from "../lib/anomaly";
@@ -57,7 +57,7 @@ export function SeriesChart({ stationId, source, hours, series, unit, decimals =
       );
     }
     series.forEach((s, i) => {
-      const pts = data[i].map((p) => [t(p), p.v]);
+      const pts = breakGaps(data[i].map((p) => [t(p), p.v]));
       if (s.type === "bar") {
         out.push({ name: s.label, type: "bar", data: pts, barMaxWidth: 8, itemStyle: { color: s.color, borderRadius: [3, 3, 0, 0] } });
       } else if (aqiBands) {

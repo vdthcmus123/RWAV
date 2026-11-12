@@ -237,7 +237,7 @@ def alerts_sql(status: str, region: bool) -> str:
     """$1 source, $2 hours (cảnh báo đã kết thúc trong N giờ), $3 limit, [$4 region]."""
     where = ["source = $1"]
     if status == "active":
-        where.append("status <> 'resolved'")
+        where.append("status <> 'resolved' AND $2::int >= 0")   # $2 phải xuất hiện, nếu không PG không suy ra kiểu
     elif status == "resolved":
         where.append("status = 'resolved' AND updated_at > rwav_now($1) - make_interval(hours => $2)")
     else:

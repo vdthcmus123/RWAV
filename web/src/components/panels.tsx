@@ -8,7 +8,7 @@ import {
   aqiDistribution, COMPASS_8, dominantDirection, groupBy, regionStats, topN, val, windRose, WIND_CLASSES,
 } from "../lib/aggregate";
 import { api } from "../lib/api";
-import { axisBase, fmtFull, INK, legendBase, num, timeAxisLabel, tipRow, tooltipBase } from "../lib/chart";
+import { axisBase, fmtFull, INK, legendBase, num, timeAxisLabel, tipRow, tooltipBase, breakGaps } from "../lib/chart";
 import { useNow } from "../lib/hooks";
 import { ago, colorFor, fmtNumber, fmtValue, METRICS, type MetricKey } from "../lib/metrics";
 import { MACRO_COLOR, MACRO_ORDER, REGION_NAME, REGION_TO_MACRO } from "../lib/regions";
@@ -104,17 +104,17 @@ function NationalTrend({ source, metric, mode }: { source: string; metric: Metri
     const series: EChartsOption["series"] = [];
     if (mode === "range" && spec.min) {
       series.push(
-        { name: "lo", type: "line", stack: "band", data: pts.map((p) => [t(p), get(p, spec.min)]), lineStyle: { opacity: 0 }, symbol: "none", silent: true },
+        { name: "lo", type: "line", stack: "band", data: breakGaps(pts.map((p) => [t(p), get(p, spec.min)])), lineStyle: { opacity: 0 }, symbol: "none", silent: true },
         { name: "Dải", type: "line", stack: "band", symbol: "none", silent: true, lineStyle: { opacity: 0 },
           areaStyle: { color, opacity: 0.18 },
-          data: pts.map((p) => { const a = get(p, spec.min); const b = get(p, spec.max); return [t(p), a !== null && b !== null ? b - a : null]; }) },
+          data: breakGaps(pts.map((p) => { const a = get(p, spec.min); const b = get(p, spec.max); return [t(p), a !== null && b !== null ? b - a : null]; })) },
       );
     } else if (mode === "range") {
-      series.push({ name: "Cao nhất", type: "line", symbol: "none", data: pts.map((p) => [t(p), get(p, spec.max)]),
+      series.push({ name: "Cao nhất", type: "line", symbol: "none", data: breakGaps(pts.map((p) => [t(p), get(p, spec.max)])),
         lineStyle: { width: 1.5, type: "dashed", color, opacity: 0.6 }, itemStyle: { color } });
     }
     series.push({
-      name: "Trung bình", type: "line", symbol: "none", smooth: 0.25, data: pts.map((p) => [t(p), get(p, spec.mean)]),
+      name: "Trung bình", type: "line", symbol: "none", smooth: 0.25, data: breakGaps(pts.map((p) => [t(p), get(p, spec.mean)])),
       lineStyle: { width: 2.2, color }, itemStyle: { color },
       areaStyle: mode === "mean" ? { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1,
         colorStops: [{ offset: 0, color: color + "55" }, { offset: 1, color: color + "00" }] } } : undefined,
@@ -351,7 +351,7 @@ export function LiveFeed({ stations }: { stations: Station[] }) {
   const byId = useMemo(() => Object.fromEntries(stations.map((s) => [s.station_id, s])), [stations]);
   if (!recent.length) {
     return <Empty title="Chưa có bản tin mới từ khi mở trang"
-      hint={source === "open_meteo" ? "Dữ liệu thật cập nhật mỗi 15–60 phút. Chọn “Giả lập” để thấy luồng mỗi 10 giây." : "Kiểm tra simulator: docker compose --profile sim up -d simulator"} />;
+      hint={source === "open_meteo" ? "Dữ liệu Open-Meteo cập nhật mỗi 15–60 phút — bản tin mới sẽ hiện ở đây." : "Chưa có bản tin."} />;
   }
   return (
     <ul className="space-y-0.5">
