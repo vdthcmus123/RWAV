@@ -108,6 +108,40 @@ async def poll_and_send(source: OpenMeteoRealtime, kind: str, stations, producer
     return len(obs)
 
 
+async def gapfill_loop(fetch, stations, hours: int, limiter) -> None:
+    every = env_int("INGEST_GAPFILL_EVERY_S", 6 * 3600)
+    while True:
+        await asyncio.sleep(every)
+        await gapfill(fetch, stations, hours, limiter)
+
+
+async def gapfill(fetch, stations, hours: int | None, limiter, min_hours: int = 72) -> None:
+    """Lấp các giờ thiếu số liệu (hệ thống bị tắt) trong `hours` giờ gần nhất — xem services/ingestor/gapfill.py."""
+    import asyncpg
+
+    from rwav_common.settings import get_settings
+    from services.ingestor.gapfill import fill_gaps
+
+    try:
+        pool = await asyncpg.create_pool(get_settings().database_url, min_size=1, max_size=2)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Bỏ qua lấp khoảng trống: chưa kết nối được DB (%s)", e)
+        return
+    try:
+        t0 = time.perf_counter()
+        if hours is None:
+            from services.ingestor.gapfill import auto_hours
+
+            hours = await auto_hours(pool, min_hours)
+        res = await fill_gaps(fetch, pool, stations, hours, limiter=limiter)
+        log.info("Lấp khoảng trống %d giờ qua: %d giờ×điểm thiếu, đã ghi %d dòng (%.1fs)", hours,
+                 res["missing_hours"], res["written"], time.perf_counter() - t0, extra=res)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Lấp khoảng trống lỗi (bỏ qua, vẫn chạy live): %s", e)
+    finally:
+        await pool.close()
+
+
 async def main_async(args) -> None:
     kinds = {k.strip() for k in os.environ.get("INGEST_KINDS", "province_center,grid").split(",")}
     stations = [s for s in load_stations() if s.kind in kinds]
@@ -120,6 +154,13 @@ async def main_async(args) -> None:
     log.info("Ingestor bắt đầu: %d điểm, weather %ds, aq %ds, ngân sách %.0f lượt/ngày",
              len(stations), CONFIG[KIND_WEATHER]["interval"], CONFIG[KIND_AQ]["interval"], budget)
     try:
+        gap_hours = env_int("INGEST_GAPFILL_HOURS", 72)
+        gap_task = None
+        if gap_hours > 0 and not args.dry_run:
+            # khởi động: lấp từ lúc tắt máy tới giờ (tự tính, tối đa 92 ngày); sau đó định kỳ vá các lỗ nhỏ
+            # (mất mạng, API lỗi) trong gap_hours giờ gần nhất
+            await gapfill(fetch, stations, None, limiter, min_hours=gap_hours)
+            gap_task = asyncio.create_task(gapfill_loop(fetch, stations, gap_hours, limiter))
         # chạy ngay một lượt khi khởi động, sau đó theo lịch
         for kind in (KIND_WEATHER, KIND_AQ):
             await poll_and_send(source, kind, stations, producer, args.dry_run)
@@ -132,6 +173,8 @@ async def main_async(args) -> None:
             await poll_and_send(source, kind, stations, producer, args.dry_run)
             due[kind] = next_run(CONFIG[kind]["interval"], time.time())
     finally:
+        if "gap_task" in locals() and gap_task:
+            gap_task.cancel()
         await client.aclose()
         if producer:
             await producer.stop()

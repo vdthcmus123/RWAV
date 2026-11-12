@@ -147,6 +147,8 @@ services:
       SERVICE_NAME: ingestor
       INGEST_WEATHER_INTERVAL_S: ${INGEST_WEATHER_INTERVAL_S:-3600}
       INGEST_AQ_INTERVAL_S: ${INGEST_AQ_INTERVAL_S:-3600}
+      INGEST_GAPFILL_HOURS: ${INGEST_GAPFILL_HOURS:-72}   # khởi động: lấp từ lúc tắt máy (tối thiểu N giờ, tối đa 92 ngày)
+      INGEST_GAPFILL_EVERY_S: ${INGEST_GAPFILL_EVERY_S:-21600}
       INGEST_DAILY_BUDGET: ${INGEST_DAILY_BUDGET:-1800}
     volumes:
       - ./data:/app/data   # sổ ghi ngân sách gọi API (data/ingest_usage.json)
@@ -262,6 +264,16 @@ services:
       SERVICE_NAME: simulator
       SIM_INTERVAL_S: ${SIM_INTERVAL_S:-10}
       SIM_INJECT_PER_HOUR: ${SIM_INJECT_PER_HOUR:-0}   # > 0: bơm bất thường có nhãn (tuần 9), VD 6
+
+  # Giao diện web dựng sẵn (nginx) — mở http://localhost:5080 bất cứ lúc nào Docker đang chạy
+  web:
+    <<: *restart
+    build: ./web
+    image: rwav-web:dev
+    container_name: rwav-web
+    depends_on: [api]
+    ports:
+      - "${WEB_PORT:-5080}:80"
 
   # Tuần 12: phát lại sự kiện lịch sử (bão Yagi, nắng nóng 2023...) — chờ lệnh từ trang "Phát lại & Giả lập"
   replayer:

@@ -594,8 +594,22 @@ nó đi qua QC → DB → API, chuỗi nắng nóng mở được cảnh báo; `
 - Mọi trang luôn dùng **dữ liệu thời gian thực** (Open-Meteo); bỏ nút chọn nguồn ở thanh trên.
 - Dữ liệu phát lại **chỉ hiển thị trong trang Replay**: biểu đồ các điểm chính, "cao nhất/lạnh nhất lúc này",
   danh sách cảnh báo (bấm để mở Insight Card), hỏi AI về sự kiện. Dừng phát không còn ảnh hưởng trang khác.
+- Biểu đồ đứt quãng ở những giờ không có dữ liệu (máy tắt) thay vì nối thẳng. Ingestor khi khởi động tự **lấp
+  khoảng trống** 72 giờ gần nhất từ Open-Meteo (ghi thẳng vào DB, không bật lại cảnh báo cũ):
+  `INGEST_GAPFILL_HOURS`; chạy tay: `python scripts/fill_gaps.py --hours 168`.
 - Bỏ phần Giả lập khỏi giao diện. Service `simulator` vẫn còn trong mã (profile `sim`, không tự chạy) vì số liệu
   đánh giá detector trực tuyến (tuần 9) được tạo bằng nó; tắt nếu đang chạy: `docker compose --profile sim rm -sf simulator`.
+
+## Chạy tự động, dữ liệu luôn liền mạch
+
+1. **Web chạy trong Docker:** service `web` (nginx + bản build) — mở **http://localhost:5080** bất cứ lúc nào, không cần
+   `npm run dev` (vẫn dùng được `npm run dev` ở 5173 khi sửa giao diện). Đổi cổng: `WEB_PORT` trong `.env`.
+2. **Docker tự bật cùng Windows:** Docker Desktop → Settings → General → bật *Start Docker Desktop when you sign in to
+   your computer*. Các service có `restart: unless-stopped` nên tự chạy lại khi Docker bật (trừ khi bạn đã `docker
+   compose down`/`stop` chúng).
+3. **Tự lấp dữ liệu lúc máy tắt:** mỗi lần ingestor khởi động, nó tính khoảng từ số liệu mới nhất trong DB tới hiện tại
+   (tối thiểu `INGEST_GAPFILL_HOURS` = 72 giờ, tối đa 92 ngày — giới hạn của Open-Meteo) và lấy lại số liệu theo giờ;
+   sau đó cứ 6 giờ (`INGEST_GAPFILL_EVERY_S`) vá lại các lỗ nhỏ (mất mạng, API lỗi) trong 72 giờ gần nhất.
 
 ## Lệnh thường dùng
 

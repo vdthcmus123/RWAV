@@ -69,8 +69,10 @@ export function SystemPage() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 2xl:grid-cols-6">
         {[
           { label: "API", value: health.isError ? "Mất kết nối" : health.data?.status === "ok" ? "Hoạt động" : health.data ? "Suy giảm" : "…", ok: health.data?.status === "ok", sub: `DB ${health.data?.db ? "OK" : "lỗi"} · Redis ${health.data?.redis ? "OK" : "lỗi"}` },
-          { label: "Thông lượng vào", value: p?.available ? `${fmtNumber(rawIn, 1)} msg/s` : "–", ok: p?.available ? rawIn > 0 : null, sub: `clean ${fmtNumber(rate("clean.observations") ?? 0, 1)} msg/s` },
-          { label: "Độ trễ ingest → API", value: sec(p?.latency?.p95), ok: p?.latency?.p95 == null ? null : p.latency.p95 < 5, sub: `p95 · p50 ${sec(p?.latency?.p50)} · ${p?.latency?.n ?? 0} bản ghi/60 s` },
+          { label: "Thông lượng vào", value: p?.available ? `${fmtNumber(rawIn, 1)} msg/s` : "–", ok: p?.available && rawIn > 0 ? true : null,
+            sub: rawIn > 0 ? `clean ${fmtNumber(rate("clean.observations") ?? 0, 1)} msg/s` : "Open-Meteo gửi theo đợt mỗi giờ — giữa các đợt là 0" },
+          { label: "Độ trễ ingest → API", value: sec(p?.latency?.p95), ok: p?.latency?.p95 == null ? null : p.latency.p95 < 5,
+            sub: p?.latency?.n ? `p95 · p50 ${sec(p?.latency?.p50)} · ${p.latency.n} bản ghi/60 s` : "đo khi có đợt dữ liệu mới (60 giây gần nhất)" },
           { label: "Consumer lag", value: p?.available ? fmtNumber(lagTotal, 0) : "–", ok: p?.available ? lagTotal < 1000 : null, sub: "message chưa xử lý (mọi group)" },
           { label: "Tỉ lệ DLQ", value: p?.dlq_ratio == null ? "–" : `${fmtNumber(100 * p.dlq_ratio, 2)}%`, ok: p?.dlq_ratio == null ? null : p.dlq_ratio < 0.05, sub: "bản ghi lỗi / bản ghi thô" },
           { label: "Client WebSocket", value: String(health.data?.ws_clients ?? "–"), ok: (health.data?.ws_clients ?? 0) > 0, sub: `${fmtNumber(messages, 0)} bản tin tới trang này` },

@@ -59,6 +59,15 @@ export function KpiRow({ stations, latest }: { stations: Station[]; latest: Late
 }
 
 // ------------------------------------------------------------------ Diễn biến 48 giờ toàn quốc
+/** Thang nhiệt: xanh dương (lạnh) → xanh ngọc → vàng → cam → đỏ (nóng). */
+const HEAT = ["#3987e5", "#22b3b3", "#e0b31f", "#eb6834", "#e0393e"];
+function heatColor(f: number): string {
+  const x = Math.min(1, Math.max(0, f)) * (HEAT.length - 1);
+  const i = Math.min(HEAT.length - 2, Math.floor(x)), k = x - i;
+  const c = (h: string) => [1, 3, 5].map((j) => parseInt(h.slice(j, j + 2), 16));
+  const a = c(HEAT[i]), b = c(HEAT[i + 1]);
+  return "#" + a.map((v, j) => Math.round(v + (b[j] - v) * k).toString(16).padStart(2, "0")).join("");
+}
 const NAT: Partial<Record<MetricKey, { mean: string; min?: string; max: string; d: number }>> = {
   temperature_2m: { mean: "temp_mean", min: "temp_min", max: "temp_max", d: 1 },
   relative_humidity_2m: { mean: "rh_mean", min: "rh_min", max: "rh_max", d: 0 },
@@ -78,7 +87,7 @@ export function NationalTrendPanel({ source, metric, className = "" }: { source:
   const meta = METRICS[m];
   return (
     <Panel className={className} title={`${meta.label} toàn quốc · 48 giờ qua`}
-      subtitle={mode === "mean" ? `${meta.unit || "Chỉ số"} · trung bình các điểm theo giờ — trục co theo dữ liệu để thấy rõ biến thiên`
+      subtitle={mode === "mean" ? `${meta.unit || "Chỉ số"} · trung bình các điểm theo giờ — trục co theo dữ liệu để thấy rõ biến thiên${m === "temperature_2m" ? " · màu: xanh mát → đỏ nóng" : ""}`
         : `${meta.unit || "Chỉ số"} · đường: trung bình · dải/đường đứt: thấp nhất – cao nhất qua mọi điểm`}
       actions={<Segmented size="xs" label="Chế độ" value={mode} onChange={setMode}
         options={[{ key: "mean", label: "Trung bình" }, { key: "range", label: "Kèm min–max" }]} />}>
@@ -102,6 +111,8 @@ function NationalTrend({ source, metric, mode }: { source: string; metric: Metri
     const lo = Math.min(...means), hi = Math.max(...means);
     const pad = Math.max((hi - lo) * 0.18, m === "temperature_2m" ? 0.3 : 0.5);
     const series: EChartsOption["series"] = [];
+    // Nhiệt độ: tô màu đường theo giá trị — lạnh (xanh) → nóng (đỏ), thang co theo khoảng dữ liệu đang xem
+    const heat = m === "temperature_2m" && hi > lo;
     if (mode === "range" && spec.min) {
       series.push(
         { name: "lo", type: "line", stack: "band", data: breakGaps(pts.map((p) => [t(p), get(p, spec.min)])), lineStyle: { opacity: 0 }, symbol: "none", silent: true },
@@ -115,13 +126,16 @@ function NationalTrend({ source, metric, mode }: { source: string; metric: Metri
     }
     series.push({
       name: "Trung bình", type: "line", symbol: "none", smooth: 0.25, data: breakGaps(pts.map((p) => [t(p), get(p, spec.mean)])),
-      lineStyle: { width: 2.2, color }, itemStyle: { color },
-      areaStyle: mode === "mean" ? { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1,
-        colorStops: [{ offset: 0, color: color + "55" }, { offset: 1, color: color + "00" }] } } : undefined,
+      lineStyle: heat ? { width: 2.6 } : { width: 2.2, color }, itemStyle: heat ? undefined : { color },
+      areaStyle: mode !== "mean" ? undefined : heat ? { opacity: 0.12 } : { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1,
+        colorStops: [{ offset: 0, color: color + "55" }, { offset: 1, color: color + "00" }] } },
       markPoint: mode === "mean" ? {
         symbol: "circle", symbolSize: 7, itemStyle: { color, borderColor: "#0f1623", borderWidth: 2 },
         label: { color: INK.primary, fontSize: 11, position: "top", distance: 6, formatter: (p: { value: unknown }) => fmtNumber(p.value as number, spec.d) },
-        data: [{ type: "max", name: "max" }, { type: "min", name: "min", label: { position: "bottom" } }],
+        data: [
+          { type: "max", name: "max", itemStyle: heat ? { color: HEAT[HEAT.length - 1] } : undefined },
+          { type: "min", name: "min", label: { position: "bottom" }, itemStyle: heat ? { color: HEAT[0] } : undefined },
+        ],
       } : undefined,
     });
     return {
@@ -131,7 +145,9 @@ function NationalTrend({ source, metric, mode }: { source: string; metric: Metri
         formatter: (ps: unknown) => {
           const arr = ps as { dataIndex: number }[];
           const p = pts[arr[0]?.dataIndex ?? 0];
-          const rows = [tipRow(color, "Trung bình", `${num(get(p, spec.mean), spec.d)} ${meta.unit}`)];
+          const mv = get(p, spec.mean);
+          const dot = heat && mv !== null ? heatColor((mv - lo) / (hi - lo)) : color;
+          const rows = [tipRow(dot, "Trung bình", `${num(get(p, spec.mean), spec.d)} ${meta.unit}`)];
           if (spec.min) rows.push(tipRow("transparent", "Thấp nhất", `${num(get(p, spec.min), spec.d)} ${meta.unit}`));
           rows.push(tipRow("transparent", "Cao nhất", `${num(get(p, spec.max), spec.d)} ${meta.unit}`));
           rows.push(`<div style="color:${INK.muted};margin-top:4px">${p.stations} điểm${m === "precip_1h" ? ` · ${p.precip_stations} điểm có mưa` : ""}</div>`);
@@ -144,6 +160,10 @@ function NationalTrend({ source, metric, mode }: { source: string; metric: Metri
         ...(mode === "mean" ? { min: Math.floor((lo - pad) * 10) / 10, max: Math.ceil((hi + pad) * 10) / 10 } : { scale: m !== "precip_1h" }),
         axisLabel: { ...axisBase.axisLabel, showMinLabel: mode !== "mean", showMaxLabel: mode !== "mean", formatter: (v: number) => fmtNumber(v, mode === "mean" && hi - lo < 5 ? 1 : 0) },
       },
+      visualMap: heat ? {
+        show: false, type: "continuous", dimension: 1, seriesIndex: series.length - 1,
+        min: lo, max: hi, inRange: { color: HEAT },
+      } : undefined,
       series,
     };
   }, [q.data, m, spec, meta, mode]);
