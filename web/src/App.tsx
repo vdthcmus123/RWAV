@@ -44,6 +44,9 @@ export default function App() {
               Kiểm tra <code className="rounded bg-white/10 px-1">docker compose ps</code> (service <b>api</b> phải “healthy”)
               và biến <code className="rounded bg-white/10 px-1">RWAV_API</code> trong <code className="rounded bg-white/10 px-1">web/.env.local</code>.
             </p>
+            <p className="mt-3 flex items-center justify-center gap-2 text-xs text-slate-500">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" /> Đang tự thử lại mỗi 5 giây…
+            </p>
           </div>
         </div>
       </Shell>

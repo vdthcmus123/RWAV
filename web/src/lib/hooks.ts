@@ -3,7 +3,12 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { nowMs } from "./metrics";
 
-export const useStations = () => useQuery({ queryKey: ["stations"], queryFn: api.stations, staleTime: Infinity });
+/** Danh sách trạm — cũng là phép thử "API còn sống": khi lỗi (API chưa khởi động xong) tự thử lại mỗi 5 s,
+ * nên màn "Không kết nối được API" tự biến mất ngay khi API sẵn sàng, không cần F5. */
+export const useStations = () => useQuery({
+  queryKey: ["stations"], queryFn: api.stations, staleTime: Infinity,
+  refetchInterval: (q) => (q.state.status === "error" ? 5_000 : false),
+});
 export const useGeo = () => useQuery({ queryKey: ["geo"], queryFn: api.geo, staleTime: Infinity, gcTime: Infinity });
 
 /** Tra cứu trạm theo id. */

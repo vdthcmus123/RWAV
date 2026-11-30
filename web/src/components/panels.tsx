@@ -19,6 +19,9 @@ import type { AlertItem, NationalPoint, Station } from "../lib/types";
 import { useStore } from "../store";
 
 // ------------------------------------------------------------------ KPI
+// 5 thẻ KPI: một hàng ở màn rất rộng (2xl); hẹp hơn thì 3 + 2 lấp kín chiều ngang, không chừa ô trống.
+const KPI3 = "md:col-span-2 2xl:col-span-1";
+const KPI2 = "md:col-span-3 2xl:col-span-1";
 export function KpiRow({ stations, latest }: { stations: Station[]; latest: LatestMap }) {
   const k = useMemo(() => {
     const ids = stations.map((s) => s.station_id);
@@ -40,20 +43,20 @@ export function KpiRow({ stations, latest }: { stations: Station[]; latest: Late
   const active = al.data?.items ?? [];
   const top = active.reduce<AlertItem | null>((m, a) => (!m || SEVERITY[a.severity].rank > SEVERITY[m.severity].rank ? a : m), null);
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-5">
-      <a href="#/alerts" className="block">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-6 2xl:grid-cols-5">
+      <a href="#/alerts" className={`block ${KPI3}`}>
         <Kpi label="Cảnh báo đang mở" value={active.length} accent={top ? SEVERITY[top.severity].color : undefined}
           sub={top ? <span style={{ color: SEVERITY[top.severity].color }}>{top.title} · {REGION_NAME[top.region] ?? top.region}</span>
             : <>Không có cảnh báo · {k.reporting}/{stations.length} điểm có số liệu{k.suspect ? `, ${k.suspect} QC nghi vấn` : ""}</>} />
       </a>
-      <Kpi label="Nhiệt độ" value={fmtNumber(k.hot?.v, 1)} unit="°C" accent={colorFor("temperature_2m", k.hot?.v)}
-        sub={k.hot ? <>Nóng nhất {k.hot.station.name} · TB {fmtNumber(k.mean, 1)}° · thấp nhất {fmtNumber(k.cold?.v, 1)}°</> : "–"} />
-      <Kpi label="AQI cao nhất" value={fmtNumber(k.aqi?.v, 0)} accent={colorFor("aqi", k.aqi?.v)}
-        sub={k.aqi ? <>{k.aqi.station.name} · {k.poorAir} điểm từ mức Kém</> : "–"} />
-      <Kpi label="Mưa 1 giờ qua" value={fmtNumber(k.rain?.v ?? 0, 1)} unit="mm" accent={k.rain && k.rain.v > 0 ? colorFor("precip_1h", Math.max(2, k.rain.v)) : undefined}
-        sub={k.raining ? <>{k.raining} điểm có mưa · lớn nhất {k.rain?.station.name}</> : "Không nơi nào có mưa"} />
-      <Kpi label="Gió giật mạnh nhất" value={fmtNumber(k.gust?.v, 0)} unit="km/h" accent={colorFor("wind_gusts_10m", k.gust?.v)}
-        sub={k.gust ? <>{k.gust.station.name}{k.gust.v >= 62 ? " · ≥ cấp 8" : ""}</> : "–"} />
+      <div className={KPI3}><Kpi label="Nhiệt độ" value={fmtNumber(k.hot?.v, 1)} unit="°C" accent={colorFor("temperature_2m", k.hot?.v)}
+        sub={k.hot ? <>Nóng nhất {k.hot.station.name} · TB {fmtNumber(k.mean, 1)}° · thấp nhất {fmtNumber(k.cold?.v, 1)}°</> : "–"} /></div>
+      <div className={KPI3}><Kpi label="AQI cao nhất" value={fmtNumber(k.aqi?.v, 0)} accent={colorFor("aqi", k.aqi?.v)}
+        sub={k.aqi ? <>{k.aqi.station.name} · {k.poorAir} điểm từ mức Kém</> : "–"} /></div>
+      <div className={KPI2}><Kpi label="Mưa 1 giờ qua" value={fmtNumber(k.rain?.v ?? 0, 1)} unit="mm" accent={k.rain && k.rain.v > 0 ? colorFor("precip_1h", Math.max(2, k.rain.v)) : undefined}
+        sub={k.raining ? <>{k.raining} điểm có mưa · lớn nhất {k.rain?.station.name}</> : "Không nơi nào có mưa"} /></div>
+      <div className={`col-span-2 ${KPI2}`}><Kpi label="Gió giật mạnh nhất" value={fmtNumber(k.gust?.v, 0)} unit="km/h" accent={colorFor("wind_gusts_10m", k.gust?.v)}
+        sub={k.gust ? <>{k.gust.station.name}{k.gust.v >= 62 ? " · ≥ cấp 8" : ""}</> : "–"} /></div>
     </div>
   );
 }
@@ -73,11 +76,12 @@ const NAT: Partial<Record<MetricKey, { mean: string; min?: string; max: string; 
   relative_humidity_2m: { mean: "rh_mean", min: "rh_min", max: "rh_max", d: 0 },
   precip_1h: { mean: "precip_mean", max: "precip_max", d: 1 },
   wind_gusts_10m: { mean: "gust_mean", max: "gust_max", d: 0 },
-  wind_speed_10m: { mean: "gust_mean", max: "gust_max", d: 0 },
+  wind_speed_10m: { mean: "wind_mean", max: "wind_max", d: 0 },
+  surface_pressure: { mean: "pres_mean", min: "pres_min", max: "pres_max", d: 1 },
   pm2_5: { mean: "pm25_mean", max: "pm25_max", d: 0 },
   aqi: { mean: "aqi_mean", max: "aqi_max", d: 0 },
 };
-const natMetric = (m: MetricKey): MetricKey => (m === "surface_pressure" ? "temperature_2m" : m === "wind_speed_10m" ? "wind_gusts_10m" : m);
+const natMetric = (m: MetricKey): MetricKey => (NAT[m] ? m : "temperature_2m");
 
 /** Diễn biến 48 giờ toàn quốc. Mặc định chỉ đường trung bình với trục co sát dữ liệu để thấy rõ biến thiên nhỏ;
  * chế độ "Kèm min–max" thêm dải thấp nhất – cao nhất qua mọi điểm (trục rộng hơn). */
@@ -106,7 +110,7 @@ function NationalTrend({ source, metric, mode }: { source: string; metric: Metri
     if (!pts.length) return null;
     const get = (p: NationalPoint, k?: string) => (k && typeof p[k] === "number" ? (p[k] as number) : null);
     const t = (p: NationalPoint) => new Date(p.t).getTime();
-    const color = m === "aqi" ? "#c98500" : m === "pm2_5" ? "#d95926" : m === "precip_1h" ? "#3987e5" : m === "relative_humidity_2m" ? "#199e70" : m === "wind_gusts_10m" ? "#9085e9" : "#eb6834";
+    const color = m === "aqi" ? "#c98500" : m === "pm2_5" ? "#d95926" : m === "precip_1h" ? "#3987e5" : m === "relative_humidity_2m" ? "#199e70" : m === "wind_gusts_10m" || m === "wind_speed_10m" ? "#9085e9" : m === "surface_pressure" ? "#5b8def" : "#eb6834";
     const means = pts.map((p) => get(p, spec.mean)).filter((v): v is number => v !== null);
     const lo = Math.min(...means), hi = Math.max(...means);
     const pad = Math.max((hi - lo) * 0.18, m === "temperature_2m" ? 0.3 : 0.5);

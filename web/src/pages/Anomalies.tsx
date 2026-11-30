@@ -93,7 +93,7 @@ function Explorer() {
 
       {list.isError ? <Panel><ErrorBox error={list.error} /></Panel> : list.isLoading ? <Skeleton className="h-64" /> : (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <div className="flex flex-wrap gap-3 *:min-w-[170px] *:flex-1">
             <Kpi label="Sự kiện" value={fmtNumber(kpi.n, 0)} sub={`${kpi.st} điểm có bất thường`} />
             <Kpi label="Cao / thấp hơn bình thường" value={<><span style={{ color: UP }}>{kpi.up}</span><span className="text-slate-500"> / </span><span style={{ color: DOWN }}>{kpi.n - kpi.up}</span></>}
               sub="theo chiều độ lệch so với khí hậu nền" />

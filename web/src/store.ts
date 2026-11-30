@@ -74,7 +74,7 @@ export const useStore = create<State>((set) => ({
   explain: null,
   openExplain: (explain) => set({ explain }),
   closeExplain: () => set({ explain: null }),
-  sidebarCollapsed: typeof window !== "undefined" && window.innerWidth < 1200,   // màn hình hẹp: thu gọn sẵn
+  sidebarCollapsed: typeof window !== "undefined" && window.innerWidth < 1400,   // laptop 1280–1366 px trở xuống: thu gọn sẵn
   replay: null,
   setReplay: (replay, clock) =>
     set((s) => {

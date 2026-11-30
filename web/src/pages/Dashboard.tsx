@@ -36,7 +36,7 @@ export function Dashboard() {
             subtitle={metric === "aqi" ? "AQI cao nhất trong tỉnh · bấm để chọn trên bản đồ" : "Trung bình các điểm trong tỉnh · bấm để chọn trên bản đồ"}
             actions={
               <a href={href("/analysis")} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] text-sky-300 hover:bg-white/[0.06]">
-                Phân tích chi tiết <Icon name="chevron" size={13} className="rotate-180" />
+                Chi tiết <Icon name="chevron" size={13} className="rotate-180" />
               </a>
             }>
             <ProvinceRanking stations={st} latest={latest} metric={metric} />

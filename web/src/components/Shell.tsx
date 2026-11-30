@@ -93,8 +93,8 @@ function Sidebar() {
   const toggle = useStore((s) => s.toggleSidebar);
   const setSidebar = useStore((s) => s.setSidebar);
   useEffect(() => {
-    // tự thu gọn/mở khi cửa sổ đi qua ngưỡng 1200 px (vẫn bấm "Thu gọn" tay được)
-    const mq = window.matchMedia("(max-width: 1199px)");
+    // tự thu gọn/mở khi cửa sổ đi qua ngưỡng 1400 px (vẫn bấm "Thu gọn" tay được)
+    const mq = window.matchMedia("(max-width: 1399px)");
     const on = (e: MediaQueryListEvent) => setSidebar(e.matches);
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);

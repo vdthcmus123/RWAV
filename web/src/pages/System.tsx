@@ -66,7 +66,7 @@ export function SystemPage() {
 
   return (
     <div className="space-y-3 p-3">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 2xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6">
         {[
           { label: "API", value: health.isError ? "Mất kết nối" : health.data?.status === "ok" ? "Hoạt động" : health.data ? "Suy giảm" : "…", ok: health.data?.status === "ok", sub: `DB ${health.data?.db ? "OK" : "lỗi"} · Redis ${health.data?.redis ? "OK" : "lỗi"}` },
           { label: "Thông lượng vào", value: p?.available ? `${fmtNumber(rawIn, 1)} msg/s` : "–", ok: p?.available && rawIn > 0 ? true : null,
@@ -110,7 +110,7 @@ export function SystemPage() {
           {!p?.groups?.length ? <Empty title="Chưa đọc được consumer group" /> : (
             <table className="w-full text-[13px] tabular-nums">
               <thead className="text-left text-[11px] uppercase tracking-wide text-slate-500">
-                <tr><th className="py-1.5 font-medium">Service</th><th className="text-right font-medium">Thành viên</th><th className="text-right font-medium">Lag</th></tr>
+                <tr><th className="py-1.5 font-medium">Service</th><th className="whitespace-nowrap pl-4 text-right font-medium">Thành viên</th><th className="pl-4 text-right font-medium">Lag</th></tr>
               </thead>
               <tbody>
                 {p.groups.filter((x) => x.group !== "simulator" && !x.group.startsWith("loadtest")).map((x) => (
@@ -119,8 +119,8 @@ export function SystemPage() {
                       <span className="flex items-center gap-2"><Dot ok={groupOk(x)} /><span className="text-slate-100">{x.group}</span></span>
                       <span className="block pl-[18px] text-[11px] text-slate-500">{GROUP_DESC[x.group] ?? x.state ?? ""}</span>
                     </td>
-                    <td className="text-right text-slate-300">{x.members ?? "–"}</td>
-                    <td className={`text-right ${x.lag_total > 1000 ? "text-amber-300" : "text-slate-200"}`}>{fmtNumber(x.lag_total, 0)}</td>
+                    <td className="pl-4 text-right text-slate-300">{x.members ?? "–"}</td>
+                    <td className={`pl-4 text-right ${x.lag_total > 1000 ? "text-amber-300" : "text-slate-200"}`}>{fmtNumber(x.lag_total, 0)}</td>
                   </tr>
                 ))}
               </tbody>

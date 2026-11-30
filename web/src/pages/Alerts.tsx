@@ -34,7 +34,7 @@ export function Alerts() {
 
   return (
     <div className="space-y-3 p-3">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="flex flex-wrap gap-3 *:min-w-[170px] *:flex-1">
         <Kpi label="Đang diễn ra" value={k.active} sub="mở hoặc leo thang" accent={k.active ? STATUS.open.color : undefined} />
         <Kpi label="Leo thang" value={k.esc} sub="mức tăng hoặc lan rộng" accent={k.esc ? STATUS.escalated.color : undefined} />
         <Kpi label="Mức cao nhất" value={k.top ? SEVERITY[k.top.severity].label : "–"} accent={k.top ? SEVERITY[k.top.severity].color : undefined}

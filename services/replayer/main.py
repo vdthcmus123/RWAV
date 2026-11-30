@@ -152,6 +152,7 @@ class Replayer:
         elif typ == "replay.stop":
             running = self.task is not None and not self.task.done()
             await self.stop_task()
+            await self.close_alerts()
             if running:
                 await self.set_state({"status": "stopped", "message": "Đã dừng — dữ liệu đã phát vẫn xem lại được"})
         elif typ == "replay.refresh_catalog":
@@ -165,6 +166,28 @@ class Replayer:
                 await self.task
         self.task = None
         self.paused.set()
+
+    async def close_alerts(self) -> int:
+        """Sự kiện phát lại đã hết (xong hoặc bị dừng) -> kết thúc mọi cảnh báo replay còn mở, tại giờ cuối đã phát.
+        Không xoá: trang Replay vẫn xem lại được toàn bộ vòng đời; chỉ là không còn tính "đang mở"."""
+        try:
+            async with self.pool.acquire() as conn:
+                async with conn.transaction():
+                    rows = await conn.fetch(
+                        "UPDATE alerts SET status = 'resolved', "
+                        "resolved_at = COALESCE((SELECT clock FROM source_clock WHERE source = $1), now()), "
+                        "updated_at = COALESCE((SELECT clock FROM source_clock WHERE source = $1), now()) "
+                        "WHERE source = $1 AND status <> 'resolved' RETURNING alert_id, updated_at", SOURCE)
+                    for r in rows:
+                        await conn.execute(
+                            "INSERT INTO alert_history (alert_id, changed_at, old_status, new_status) "
+                            "VALUES ($1, $2, 'open', 'resolved')", r["alert_id"], r["updated_at"])
+            if rows:
+                log.info("Kết thúc %d cảnh báo replay còn mở", len(rows))
+            return len(rows)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Không kết thúc được cảnh báo replay: %s", e)
+            return 0
 
     # ------------------------------------------------------------------ phát
     async def clear(self) -> None:
@@ -253,6 +276,7 @@ class Replayer:
             await asyncio.sleep(3)
             async with self.pool.acquire() as conn:
                 await self.refresh(conn, ev.first_hour, ev.end)
+            await self.close_alerts()
             await self.set_state({"status": "finished", "progress": 1.0,
                                   "message": "Đã phát xong — đồng hồ dừng ở cuối sự kiện, dữ liệu vẫn xem được"})
             log.info("Phát xong %s: %d bản ghi", ev.name, sent)
@@ -269,6 +293,8 @@ class Replayer:
                  DATA_DIR)
         if event:
             await self.handle({"type": "replay.start", "event": event, "speed": speed})
+        else:
+            await self.close_alerts()       # lần phát trước bị ngắt giữa chừng (tắt máy) -> không để cảnh báo treo
         consumer = await create_consumer([Topic.CONTROL], group_id=GROUP, auto_offset_reset="latest")
         try:
             while True:
