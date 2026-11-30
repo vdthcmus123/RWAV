@@ -11,15 +11,14 @@
 - [Giao diện và tính năng](#giao-diện-và-tính-năng)
 - [Dữ liệu](#dữ-liệu)
 - [Phát hiện bất thường và kết quả đánh giá](#phát-hiện-bất-thường-và-kết-quả-đánh-giá)
-- [Công nghệ](#công-nghệ)
+- [Công cụ](#công-cụ)
 - [Cài đặt và khởi động](#cài-đặt-và-khởi-động)
 - [Sử dụng hằng ngày](#sử-dụng-hằng-ngày)
 - [Cấu hình](#cấu-hình)
 - [Kiểm thử và đánh giá](#kiểm-thử-và-đánh-giá)
 - [API](#api)
 - [Cấu trúc thư mục](#cấu-trúc-thư-mục)
-- [Hạn chế](#hạn-chế)
-- [Nguồn dữ liệu và ghi công](#nguồn-dữ-liệu-và-ghi-công)
+- [Nguồn dữ liệu](#nguồn-dữ-liệu)
 
 ## Điểm nổi bật
 
@@ -77,7 +76,7 @@ Giao diện chạy tại **http://localhost:5080**, giao diện tối, tiếng V
 
 ### 1. Tổng quan
 
-![Tổng quan – AQI](docs/screenshots/02-dashboard-aqi.png)
+![Tổng quan – PM2.5](docs/screenshots/02-dashboard-pm25.png)
 
 - Bản đồ **34 tỉnh/thành** (có QĐ. Hoàng Sa, QĐ. Trường Sa), chạy offline, không cần bản đồ nền bên ngoài.
 - 8 lớp dữ liệu: nhiệt độ, AQI, mưa, gió giật, độ ẩm, PM2.5, áp suất, gió. Tô màu **theo tỉnh** (trung bình các điểm; AQI lấy điểm xấu nhất) hoặc **theo điểm đo**. Rê chuột xem số liệu, bấm tỉnh để phóng tới, bấm điểm để mở trang Địa điểm.
@@ -138,18 +137,6 @@ Danh sách cảnh báo đang diễn ra / đã kết thúc, chi tiết (vùng, th
 
 Hỏi đáp tiếng Việt trên dữ liệu đang chạy. Câu trả lời hiện dần từng đoạn (SSE); phía trên là các công cụ AI đã gọi (bấm để xem số liệu gốc), phía dưới là **"N con số đã đối chiếu"**. AI không tự viết SQL mà chỉ dùng 10 công cụ có kiểm soát: số liệu hiện tại, chuỗi thời gian, so với khí hậu nền, bất thường, cảnh báo, nơi cao/thấp nhất, sự kiện tương tự, phát hiện từ EDA, dự báo…
 
-### 9. Replay — phát lại thiên tai lịch sử
-
-![Replay](docs/screenshots/10-replay.png)
-
-Chọn một sự kiện (bão Yagi 6–9/9/2024, nắng nóng kỷ lục Bắc Trung Bộ 5/2023, rét hại miền Bắc 1/2016, bụi mịn Hà Nội 12/2024), chọn tốc độ ×60 đến ×3.600 rồi **Phát**. Dữ liệu ERA5/CAMS của sự kiện đi qua **đúng pipeline thật** (QC → bất thường → cảnh báo → AI) và giữ nguyên ngày giờ gốc nên được so với khí hậu nền của đúng mùa. Dữ liệu phát lại chỉ hiển thị trong trang này; các trang khác luôn là dữ liệu thời gian thực.
-
-### 10. Sức khoẻ hệ thống
-
-![Hệ thống](docs/screenshots/11-system.png)
-
-Trạng thái API/DB/Redis, thông lượng vào, độ trễ ingest → API (p50/p95), tổng consumer lag, tỉ lệ DLQ, số client WebSocket, sơ đồ pipeline (xanh: đang chạy), thông lượng theo topic 30 phút gần nhất và bảng consumer group.
-
 ## Dữ liệu
 
 | Bộ dữ liệu | Dùng cho | Biến | Giai đoạn | Độ phân giải |
@@ -192,9 +179,9 @@ Trạng thái API/DB/Redis, thông lượng vào, độ trễ ingest → API (p5
 
 *Chỉ số tính theo sự kiện.* Ensemble bắt gần như 100 % đột biến, dịch mức và trôi, 85 % bất thường kéo dài. Lỗi "kẹt số" (cảm biến đứng yên) chỉ bắt được ~13 % vì giá trị vẫn nằm trong khoảng bình thường — lỗi này do tầng QC xử lý.
 
-## Công nghệ
+## Công cụ
 
-| Lớp | Công nghệ |
+| Lớp | Công cụ |
 |---|---|
 | Xử lý luồng | Apache Kafka 3.8 (KRaft), aiokafka |
 | Cơ sở dữ liệu | TimescaleDB 2.17 (PostgreSQL 16), Redis 7.4 |
@@ -350,17 +337,9 @@ RWAV/
 
 Thư mục `data/` (dữ liệu lịch sử, khí hậu nền, mô hình, kết quả đánh giá) không nằm trong repo; tạo lại bằng các script ở bước 3–4 phần cài đặt.
 
-## Hạn chế
+## Nguồn dữ liệu
 
-- **Không phải trạm đo thật:** dữ liệu realtime là số liệu phân tích từ mô hình dự báo (Open-Meteo) và CAMS, cập nhật theo giờ — "gần thời gian thực". Có thể sai lệch với trạm khí tượng, nhất là vùng núi.
-- **Khí hậu nền ERA5 ~25 km** làm mượt địa hình: thường nóng hơn thực tế ở vùng núi cao (Sa Pa, Đà Lạt) và làm mượt mưa cực trị.
-- **Bụi mịn chỉ có ~3,5 năm lịch sử** (CAMS từ 08/2022) nên khí hậu nền PM kém chắc hơn thời tiết.
-- **Dữ liệu được lấp khi máy tắt** không đi qua phát hiện bất thường, nên trang Bất thường trống trong khoảng thời gian đó.
-- **Lỗi "kẹt số"** gần như không detector khí tượng nào bắt được — dựa vào tầng QC.
-- **AI** phụ thuộc hạn mức miễn phí của Gemini; khi hết lượt hệ thống tự dùng thẻ theo mẫu.
-
-## Nguồn dữ liệu và ghi công
-
-- Weather data by **[Open-Meteo.com](https://open-meteo.com/)** (CC BY 4.0) — ERA5 reanalysis (Copernicus Climate Change Service / ECMWF); air quality: **CAMS** (Copernicus Atmosphere Monitoring Service).
-- Ranh giới 34 tỉnh/thành sau sáp nhập: dữ liệu của Nguyễn Duy Liêm (2025); đường biên quốc gia: Natural Earth.
-- Tiêu chuẩn: QĐ 1459/QĐ-TCMT (VN_AQI), QĐ 18/2021/QĐ-TTg (cấp độ rủi ro thiên tai), WHO AQG 2021, NWS Heat Index, thang Beaufort.
+- **Thời tiết realtime và dự báo:** [Open-Meteo](https://open-meteo.com/) Forecast API (CC BY 4.0).
+- **Chất lượng không khí:** [Open-Meteo Air Quality API](https://open-meteo.com/en/docs/air-quality-api), dữ liệu CAMS — Copernicus Atmosphere Monitoring Service.
+- **Dữ liệu lịch sử 1995–2024:** ERA5 reanalysis — Copernicus Climate Change Service / ECMWF, lấy qua Open-Meteo Historical Weather API.
+- **Ranh giới 34 tỉnh/thành sau sáp nhập:** dữ liệu của Nguyễn Duy Liêm (2025); đường biên quốc gia: Natural Earth.
